@@ -2,8 +2,13 @@ Module Gguf
 
     Private Const Magic As Long = &H46554747
     Private Const DefaultAlignment As Long = 32
+    Private Const MaxGgufBytes As Long = 160& * 1024& * 1024&
+    Private Const MaxWeightValues As Long = 32& * 1024& * 1024& ' 128 MiB en Single.
+    Private Const MaxKvValues As Long = 4& * 1024& * 1024& ' 32 MiB entre K y V.
     Public Const Q4BlockBytes As Long = 18
     Public Const Q4BlockValues As Long = 32
+    Public Const Q8BlockBytes As Long = 34
+    Public Const Q8BlockValues As Long = 32
 
     Private Enum MetadataType
         MetaUInt8 = 0
@@ -26,6 +31,7 @@ Module Gguf
         TypeCode As Long
         ValueText As String
         ValueOffset As LongLong ' Inicio del valor (antes de tipo y longitud en un array).
+        ArrayLength As LongLong
     End Type
 
     Public Type GgufTensor
@@ -51,6 +57,12 @@ Module Gguf
         Handle As LongPtr
         Size As LongLong
         Position As LongLong
+    End Type
+
+    Private Type WeightRead
+        Values As Long
+        Target As Long
+        Bytes As Long
     End Type
 
     ' Estas llamadas mantienen las posiciones en 64 bits, también en win32.
@@ -80,6 +92,7 @@ Module Gguf
         If source.Handle = -1 Then Err.Raise 5, "ReadGguf", "No se pudo abrir el archivo"
         If GetFileSizeEx(source.Handle, source.Size) = 0 Then Err.Raise 5, "ReadGguf", "No se pudo obtener el tamaño"
 
+        If loadWeights And source.Size > MaxGgufBytes Then Err.Raise 5, , "Archivo demasiado grande para el perfil Llama"
         Dim signature As Long = ReadLong(source)
         If signature <> Magic And signature <> &H47475546 Then Err.Raise 5, "ReadGguf", "Firma GGUF inválida"
         parsed.Version = ReadLong(source)
@@ -93,15 +106,20 @@ Module Gguf
         If tensorCount > &H7FFFFFFF Or tensorCount > remaining \ 24 Then Err.Raise 5, "ReadGguf", "Cantidad de tensores inválida"
         remaining = remaining - tensorCount * 24
         If metadataCount > &H7FFFFFFF Or metadataCount > remaining \ 13 Then Err.Raise 5, "ReadGguf", "Cantidad de metadatos inválida"
+        If loadWeights And (metadataCount > 128 Or tensorCount < 11 Or tensorCount > 579) Then Err.Raise 5, , "Índice fuera de los límites del perfil Llama"
         parsed.TensorCount = CLng(tensorCount)
         parsed.MetadataCount = CLng(metadataCount)
         parsed.Alignment = DefaultAlignment
 
         If metadataCount > 0 Then ReDim parsed.Metadata(0 To parsed.MetadataCount - 1)
-        Dim index As Long
+        Dim index As Long, maxStringBytes As Long = &H7FFFFFFF
+        If loadWeights Then maxStringBytes = 65535
         For index = 0 To parsed.MetadataCount - 1
-            ReadMetadata source, parsed.Metadata(index), parsed.Alignment
+            ReadMetadata source, parsed.Metadata(index), parsed.Alignment, maxStringBytes
         Next
+        If loadWeights Then
+            If (parsed.Alignment And (parsed.Alignment - 1)) <> 0 Then Err.Raise 5, , "La alineación debe ser potencia de dos"
+        End If
 
         If tensorCount > 0 Then ReDim parsed.Tensors(0 To parsed.TensorCount - 1)
         For index = 0 To parsed.TensorCount - 1
@@ -123,8 +141,9 @@ Module Gguf
         Next
 
         If loadWeights Then
-            ReadStoriesVocabulary source, parsed, vocab
-            ReadStoriesWeights source, parsed, model
+            Dim cfg As LlamaConfig = ReadStoriesConfig(parsed)
+            ReadStoriesVocabulary source, parsed, cfg.VocabularySize, vocab
+            ReadStoriesWeights source, parsed, cfg, model
         Else
             info = parsed
         End If
@@ -137,16 +156,79 @@ ReadFailed:
         Err.Raise 5, "ReadGguf", path & " | byte " & source.Position & " | " & description
     End Sub
 
-    Private Function ExpectMeta(ByRef info As GgufInfo, ByVal key As String, ByVal kind As Long, ByVal expected As String) As LongLong
-        Dim matches As Long, i As Long
+    Private Function MetaIndex(ByRef info As GgufInfo, ByVal key As String, ByVal kind As Long, Optional ByVal required As Boolean = True) As Long
+        Dim i As Long
         For i = 0 To info.MetadataCount - 1
             If info.Metadata(i).Key = key Then
-                matches = matches + 1
-                ExpectMeta = info.Metadata(i).ValueOffset
-                If info.Metadata(i).TypeCode <> kind Or info.Metadata(i).ValueText <> expected Then Err.Raise 5, , "Metadato incompatible: " & key
+                If info.Metadata(i).TypeCode <> kind Then Err.Raise 5, , "Tipo de metadato incompatible: " & key
+                Return i
             End If
         Next
-        If matches <> 1 Then Err.Raise 5, , "Metadato ausente o duplicado: " & key
+        If required Then Err.Raise 5, , "Falta metadato: " & key
+        Return -1
+    End Function
+
+    Private Function ExpectMeta(ByRef info As GgufInfo, ByVal key As String, ByVal kind As Long, ByVal expected As String, Optional ByVal required As Boolean = True) As LongLong
+        Dim i As Long = MetaIndex(info, key, kind, required)
+        If i < 0 Then Return -1
+        If info.Metadata(i).ValueText <> expected Then Err.Raise 5, , "Metadato incompatible: " & key
+        Return info.Metadata(i).ValueOffset
+    End Function
+
+    Private Function MetaDimension(ByRef info As GgufInfo, ByVal key As String, ByVal upperBound As Long, Optional ByVal fallback As Long = 0) As Long
+        Dim i As Long = MetaIndex(info, key, MetaUInt32, fallback = 0)
+        If i < 0 Then Return fallback
+        Dim value As LongLong = CLngLng(info.Metadata(i).ValueText)
+        If value < 1 Or value > upperBound Then Err.Raise 5, , "Dimensión fuera de los límites de Llama: " & key
+        Return CLng(value)
+    End Function
+
+    Private Function ReadStoriesConfig(ByRef info As GgufInfo) As LlamaConfig
+        Dim i As Long, j As Long
+        For i = 0 To info.MetadataCount - 1
+            Dim key As String = info.Metadata(i).Key
+            For j = 0 To i - 1
+                If info.Metadata(j).Key = key Then Err.Raise 5, , "Metadato duplicado: " & key
+            Next
+            ' Solo Llama causal, RMSNorm, SwiGLU y RoPE completo de pares consecutivos.
+            Select Case key
+                Case "llama.embedding_length", "llama.feed_forward_length", "llama.block_count", _
+                     "llama.attention.head_count", "llama.attention.head_count_kv", "llama.context_length", _
+                     "llama.attention.layer_norm_rms_epsilon", "llama.rope.dimension_count", "llama.rope.freq_base", _
+                     "llama.vocab_size", "tokenizer.ggml.model", "tokenizer.ggml.tokens", "tokenizer.ggml.scores", _
+                     "tokenizer.ggml.token_type", "tokenizer.ggml.unknown_token_id", "tokenizer.ggml.bos_token_id", _
+                     "tokenizer.ggml.eos_token_id", "tokenizer.ggml.seperator_token_id", "tokenizer.ggml.padding_token_id"
+                Case Else
+                    If Left$(key, 6) = "llama." Or Left$(key, 10) = "tokenizer." Or Left$(key, 6) = "split." Then
+                        Err.Raise 5, , "Metadato fuera del perfil Llama: " & key
+                    End If
+            End Select
+        Next
+        ExpectMeta info, "general.architecture", MetaString, "llama"
+        Dim cfg As LlamaConfig
+        cfg.Width = MetaDimension(info, "llama.embedding_length", 2048)
+        cfg.HiddenWidth = MetaDimension(info, "llama.feed_forward_length", 8192)
+        cfg.LayerCount = MetaDimension(info, "llama.block_count", 64)
+        cfg.ContextLength = MetaDimension(info, "llama.context_length", 2048)
+        cfg.HeadCount = MetaDimension(info, "llama.attention.head_count", 128)
+        cfg.KeyHeadCount = MetaDimension(info, "llama.attention.head_count_kv", 128, cfg.HeadCount)
+        If cfg.Width Mod cfg.HeadCount <> 0 Or cfg.HeadCount Mod cfg.KeyHeadCount <> 0 Then Err.Raise 5, , "Distribución inválida de cabezas de atención"
+        cfg.HeadWidth = cfg.Width \ cfg.HeadCount
+        If cfg.HeadWidth Mod 2 <> 0 Then Err.Raise 5, , "RoPE necesita pares de componentes"
+        cfg.KeyWidth = cfg.HeadWidth * cfg.KeyHeadCount ' No supera Width, por la divisibilidad anterior.
+        ExpectMeta info, "llama.rope.dimension_count", MetaUInt32, CStr(cfg.HeadWidth)
+        ExpectMeta info, "llama.rope.freq_base", MetaFloat32, CStr(10000!), False
+        i = MetaIndex(info, "llama.attention.layer_norm_rms_epsilon", MetaFloat32)
+        cfg.NormEpsilon = CSng(info.Metadata(i).ValueText)
+        If Not (cfg.NormEpsilon > 0! And cfg.NormEpsilon <= 0.001!) Then Err.Raise 5, , "Epsilon RMS fuera del perfil Llama"
+        If CLngLng(cfg.LayerCount) * cfg.ContextLength * cfg.KeyWidth > MaxKvValues Then Err.Raise 5, , "Caché KV fuera del límite de memoria"
+
+        i = MetaIndex(info, "tokenizer.ggml.tokens", MetaArray)
+        Dim tokenCount As LongLong = info.Metadata(i).ArrayLength
+        If tokenCount <> 512 And tokenCount <> 32000 Then Err.Raise 5, , "Tamaño de vocabulario fuera del perfil Stories"
+        cfg.VocabularySize = CLng(tokenCount)
+        ExpectMeta info, "llama.vocab_size", MetaUInt32, CStr(tokenCount), False
+        Return cfg
     End Function
 
     Private Sub SeekVocabArray(ByRef source As GgufFile, ByRef info As GgufInfo, ByVal field As String, ByVal shape As String)
@@ -155,16 +237,19 @@ ReadFailed:
         If SetFilePointerEx(source.Handle, start + 12, source.Position, 0) = 0 Then Err.Raise 5, , "No se pudo buscar: " & field
     End Sub
 
-    Private Sub ReadStoriesVocabulary(ByRef source As GgufFile, ByRef info As GgufInfo, ByRef vocab As Vocabulary)
+    Private Sub ReadStoriesVocabulary(ByRef source As GgufFile, ByRef info As GgufInfo, ByVal size As Long, ByRef vocab As Vocabulary)
         ExpectMeta info, "tokenizer.ggml.model", MetaString, "llama"
         ExpectMeta info, "tokenizer.ggml.unknown_token_id", MetaUInt32, "0"
         ExpectMeta info, "tokenizer.ggml.bos_token_id", MetaUInt32, "1"
         ExpectMeta info, "tokenizer.ggml.eos_token_id", MetaUInt32, "2"
+        ExpectMeta info, "tokenizer.ggml.seperator_token_id", MetaUInt32, "4294967295", False
+        ExpectMeta info, "tokenizer.ggml.padding_token_id", MetaUInt32, "4294967295", False
         vocab.StartId = StartToken: vocab.EndId = EndToken
-        ReDim vocab.Pieces(0 To 511), vocab.Scores(0 To 511)
-        SeekVocabArray source, info, "token_type", "INT32[512]"
+        vocab.IsStoriesSpm = (size = 32000)
+        ReDim vocab.Pieces(0 To size - 1), vocab.Scores(0 To size - 1)
+        SeekVocabArray source, info, "token_type", "INT32[" & size & "]"
         Dim id As Long, expected As Long
-        For id = 0 To 511
+        For id = 0 To size - 1
             Select Case id
                 Case 0: expected = 2 ' unknown
                 Case 1, 2: expected = 3 ' control
@@ -173,87 +258,124 @@ ReadFailed:
             End Select
             If ReadLong(source) <> expected Then Err.Raise 5, , "Tipo de pieza incompatible en ID " & id
         Next
-        SeekVocabArray source, info, "scores", "FLOAT32[512]"
-        ReadBytes source, VarPtr(vocab.Scores(0)), 512 * 4
-        SeekVocabArray source, info, "tokens", "STRING[512]"
-        For id = 0 To 511
+        SeekVocabArray source, info, "scores", "FLOAT32[" & size & "]"
+        ReadBytes source, VarPtr(vocab.Scores(0)), size * 4
+        SeekVocabArray source, info, "tokens", "STRING[" & size & "]"
+        For id = 0 To size - 1
+            If Not (Abs(CDbl(vocab.Scores(id))) <= 3.4028234663852886E+38) Then Err.Raise 5, , "Puntuación de pieza no finita en ID " & id
             Dim piece As String = ReadString(source, 128)
-            If Len(piece) = 0 Then Err.Raise 5, , "Pieza vacía en ID " & id
+            If Len(piece) = 0 Then
+                If Not vocab.IsStoriesSpm Or id <> 30143 Then Err.Raise 5, , "Pieza vacía en ID " & id
+                piece = "[EMPTY_30143]"
+            End If
             If id = 0 And piece <> "<unk>" Or id = 1 And piece <> "<s>" Or id = 2 And piece <> "</s>" Then Err.Raise 5, , "Pieza especial incompatible en ID " & id
-            If id = 1 Or id = 2 Then piece = vbLf & piece & vbLf
-            If id >= 259 Then piece = Replace$(piece, ChrW$(&H2581), " ")
+            If Not vocab.IsStoriesSpm Then
+                ' Stories260K conserva la representación exacta del vocabulario v0.
+                If id = 1 Or id = 2 Then piece = vbLf & piece & vbLf
+                If id >= 259 Then piece = Replace$(piece, ChrW$(&H2581), " ")
+            End If
             vocab.Pieces(id) = Utf8FromText(piece)
         Next
         IndexStoriesVocabulary vocab
     End Sub
 
-    ' Perfil deliberadamente limitado al GGUF Stories260K auditado.
-    Private Sub ReadStoriesWeights(ByRef source As GgufFile, ByRef info As GgufInfo, ByRef model As LlamaModel)
-        ExpectMeta info, "general.architecture", MetaString, "llama"
-        ExpectMeta info, "llama.embedding_length", MetaUInt32, "64"
-        ExpectMeta info, "llama.feed_forward_length", MetaUInt32, "172"
-        ExpectMeta info, "llama.block_count", MetaUInt32, "5"
-        ExpectMeta info, "llama.attention.head_count", MetaUInt32, "8"
-        ExpectMeta info, "llama.attention.head_count_kv", MetaUInt32, "4"
-        ExpectMeta info, "llama.rope.dimension_count", MetaUInt32, "8"
-        ExpectMeta info, "llama.context_length", MetaUInt32, "128"
-        ExpectMeta info, "llama.attention.layer_norm_rms_epsilon", MetaFloat32, CStr(0.00001!)
-        If info.TensorCount <> 48 Then Err.Raise 5, , "Stories260K necesita 48 tensores"
-        Dim cfg As LlamaConfig
-        cfg.Width = 64: cfg.HiddenWidth = 172: cfg.LayerCount = 5
-        cfg.HeadCount = 8: cfg.KeyHeadCount = 4: cfg.HeadWidth = 8: cfg.KeyWidth = 32
-        cfg.VocabularySize = 512: cfg.ContextLength = 128: cfg.NormEpsilon = 0.00001!
+    Private Sub ReadStoriesWeights(ByRef source As GgufFile, ByRef info As GgufInfo, ByRef cfg As LlamaConfig, ByRef model As LlamaModel)
+        Dim plan() As WeightRead
+        ReDim plan(0 To info.TensorCount - 1)
+        Dim cursor As LongLong, w As Long = cfg.Width, h As Long = cfg.HiddenWidth, k As Long = cfg.KeyWidth
+        Dim layers As Long = cfg.LayerCount
         model.Config = cfg
-        Dim cursor As Long, w As Long = cfg.Width, h As Long = cfg.HiddenWidth, k As Long = cfg.KeyWidth
-        Dim total As Long = 2 * w * cfg.VocabularySize + w + cfg.LayerCount * (2 * w + 2 * w * w + 2 * w * k + 3 * w * h)
-        ReDim model.Data(0 To total - 1)
-        model.Embedding = LoadGroup(source, info, model, cursor, "token_embd", w, cfg.VocabularySize, 1)
-        model.FinalNorm = LoadGroup(source, info, model, cursor, "output_norm", w, 0, 1)
-        model.Classifier = LoadGroup(source, info, model, cursor, "output", w, cfg.VocabularySize, 1)
-        model.AttentionNorm = LoadGroup(source, info, model, cursor, "attn_norm", w, 0, cfg.LayerCount)
-        model.Query = LoadGroup(source, info, model, cursor, "attn_q", w, w, cfg.LayerCount)
-        model.Key = LoadGroup(source, info, model, cursor, "attn_k", w, k, cfg.LayerCount)
-        model.Value = LoadGroup(source, info, model, cursor, "attn_v", w, k, cfg.LayerCount)
-        model.AttentionOutput = LoadGroup(source, info, model, cursor, "attn_output", w, w, cfg.LayerCount)
-        model.FeedForwardNorm = LoadGroup(source, info, model, cursor, "ffn_norm", w, 0, cfg.LayerCount)
-        model.Gate = LoadGroup(source, info, model, cursor, "ffn_gate", w, h, cfg.LayerCount)
-        model.Down = LoadGroup(source, info, model, cursor, "ffn_down", h, w, cfg.LayerCount)
-        model.Up = LoadGroup(source, info, model, cursor, "ffn_up", w, h, cfg.LayerCount)
+        model.Embedding = PlanGroup(info, plan, cursor, "token_embd", w, cfg.VocabularySize)
+        model.FinalNorm = PlanGroup(info, plan, cursor, "output_norm", w, 0)
+        ' Llama comparte el embedding solo si falta por completo output.weight.
+        model.Classifier = model.Embedding
+        If TensorIndex(info, "output.weight") >= 0 Then model.Classifier = PlanGroup(info, plan, cursor, "output", w, cfg.VocabularySize)
+        model.AttentionNorm = PlanGroup(info, plan, cursor, "attn_norm", w, 0, layers)
+        model.Query = PlanGroup(info, plan, cursor, "attn_q", w, w, layers)
+        model.Key = PlanGroup(info, plan, cursor, "attn_k", w, k, layers)
+        model.Value = PlanGroup(info, plan, cursor, "attn_v", w, k, layers)
+        model.AttentionOutput = PlanGroup(info, plan, cursor, "attn_output", w, w, layers)
+        model.FeedForwardNorm = PlanGroup(info, plan, cursor, "ffn_norm", w, 0, layers)
+        model.Gate = PlanGroup(info, plan, cursor, "ffn_gate", w, h, layers)
+        model.Down = PlanGroup(info, plan, cursor, "ffn_down", h, w, layers)
+        model.Up = PlanGroup(info, plan, cursor, "ffn_up", w, h, layers)
+
+        ' Valida todos los rangos antes de reservar y no presupone orden en disco.
+        Dim i As Long, j As Long
+        For i = 0 To info.TensorCount - 1
+            Dim start As LongLong = info.Tensors(i).FileOffset
+            If plan(i).Values = 0 Then Err.Raise 5, , "Tensor fuera del perfil Llama: " & info.Tensors(i).Name
+            If plan(i).Bytes > source.Size - start Then Err.Raise 5, , "Archivo truncado en tensor: " & info.Tensors(i).Name
+            Dim finish As LongLong = start + plan(i).Bytes
+            For j = 0 To i - 1
+                Dim other As LongLong = info.Tensors(j).FileOffset
+                If finish > other And start < other + plan(j).Bytes Then Err.Raise 5, , "Tensores solapados: " & info.Tensors(i).Name & " y " & info.Tensors(j).Name
+            Next
+        Next
+
+        ReDim model.Data(0 To CLng(cursor) - 1)
+        For i = 0 To info.TensorCount - 1
+            Dim name As String = info.Tensors(i).Name
+            Dim target As Long = plan(i).Target
+            If SetFilePointerEx(source.Handle, info.Tensors(i).FileOffset, source.Position, 0) = 0 Then Err.Raise 5, , "No se pudo buscar: " & name
+            Select Case info.Tensors(i).TypeCode
+                Case 0 ' GGML_TYPE_F32
+                    ReadBytes source, VarPtr(model.Data(target)), plan(i).Bytes
+                Case 1 ' GGML_TYPE_F16
+                    ReadHalfWeights source, model.Data, target, plan(i).Values, name
+                Case 2, 8 ' GGML_TYPE_Q4_0, GGML_TYPE_Q8_0
+                    ReadQuantWeights source, model.Data, plan(i), name, info.Tensors(i).TypeCode = 8
+            End Select
+        Next
     End Sub
 
-    Private Function LoadGroup(ByRef source As GgufFile, ByRef info As GgufInfo, ByRef model As LlamaModel, ByRef cursor As Long, ByVal stem As String, ByVal cols As Long, ByVal rows As Long, ByVal layers As Long) As Long
-        LoadGroup = cursor
-        Dim elements As Long = cols, rank As Long = 1
+    Private Function TensorIndex(ByRef info As GgufInfo, ByVal name As String) As Long
+        Dim i As Long
+        TensorIndex = -1
+        For i = 0 To info.TensorCount - 1
+            If info.Tensors(i).Name = name Then
+                If TensorIndex >= 0 Then Err.Raise 5, , "Tensor duplicado: " & name
+                TensorIndex = i
+            End If
+        Next
+    End Function
+
+    Private Function PlanGroup(ByRef info As GgufInfo, ByRef plan() As WeightRead, ByRef cursor As LongLong, ByVal stem As String, ByVal cols As Long, ByVal rows As Long, Optional ByVal layers As Long = 0) As Long
+        PlanGroup = CLng(cursor)
+        Dim elements As LongLong = cols, rank As Long = 1
         If rows > 0 Then
-            elements = cols * rows
+            elements = CLngLng(cols) * rows
             rank = 2
         End If
-        Dim layer As Long, i As Long
-        For layer = 0 To layers - 1
+        Dim count As Long = layers
+        If count = 0 Then count = 1
+        Dim layer As Long
+        For layer = 0 To count - 1
             Dim name As String = stem & ".weight"
-            If layers > 1 Then name = "blk." & layer & "." & name
-            For i = 0 To info.TensorCount - 1
-                If info.Tensors(i).Name = name Then Exit For
-            Next
-            If i = info.TensorCount Then Err.Raise 5, , "Falta tensor: " & name
+            If layers > 0 Then name = "blk." & layer & "." & name
+            Dim i As Long = TensorIndex(info, name)
+            If i < 0 Then Err.Raise 5, , "Falta tensor: " & name
+            If cursor + elements > MaxWeightValues Then Err.Raise 5, , "Pesos fuera del límite de memoria: " & name
+            Dim bytes As LongLong
             With info.Tensors(i)
+                ' ne[0] de GGML es la fila contigua, número de columnas de MatVec.
                 If .Rank <> rank Or .Dimensions(0) <> cols Or .Dimensions(1) <> rows Then Err.Raise 5, , "Forma incompatible: " & name
-                Dim start As LongLong = .FileOffset
-                Dim kind As Long = .TypeCode
+                Select Case .TypeCode
+                    Case 0: bytes = 4 * elements
+                    Case 1: bytes = 2 * elements
+                    Case 2
+                        If rank <> 2 Or cols Mod Q4BlockValues <> 0 Then Err.Raise 5, , "Fila Q4_0 incompatible: " & name
+                        bytes = (elements \ Q4BlockValues) * Q4BlockBytes
+                    Case 8
+                        If rank <> 2 Or cols Mod Q8BlockValues <> 0 Then Err.Raise 5, , "Fila Q8_0 incompatible: " & name
+                        bytes = (elements \ Q8BlockValues) * Q8BlockBytes
+                    Case Else
+                        Err.Raise 5, , "Tipo de peso no admitido: " & name & " (" & .TypeCode & ")"
+                End Select
             End With
-            If SetFilePointerEx(source.Handle, start, source.Position, 0) = 0 Then Err.Raise 5, , "No se pudo buscar: " & name
-            If elements > UBound(model.Data) + 1 - cursor Then Err.Raise 5, , "Grupo fuera de memoria: " & name
-            Select Case kind
-                Case 0 ' GGML_TYPE_F32
-                    ReadBytes source, VarPtr(model.Data(cursor)), 4 * elements
-                Case 1 ' GGML_TYPE_F16
-                    ReadHalfWeights source, model.Data, cursor, elements, name
-                Case 2 ' GGML_TYPE_Q4_0
-                    If rank <> 2 Or cols Mod Q4BlockValues <> 0 Then Err.Raise 5, , "Fila Q4_0 incompatible: " & name
-                    ReadQ4Weights source, model.Data, cursor, elements, name
-                Case Else
-                    Err.Raise 5, , "Tipo de peso no admitido: " & name & " (" & kind & ")"
-            End Select
+            plan(i).Values = CLng(elements)
+            plan(i).Target = CLng(cursor)
+            plan(i).Bytes = CLng(bytes) ' Como máximo 4 * MaxWeightValues.
             cursor = cursor + elements
         Next
     End Function
@@ -285,15 +407,20 @@ ReadFailed:
         FiniteHalf = value
     End Function
 
-    Private Sub ReadQ4Weights(ByRef source As GgufFile, ByRef data() As Single, ByVal cursor As Long, ByVal count As Long, ByVal name As String)
-        Dim blocks As Long = count \ Q4BlockValues
+    Private Sub ReadQuantWeights(ByRef source As GgufFile, ByRef data() As Single, ByRef entry As WeightRead, ByVal name As String, ByVal q8 As Boolean)
         Dim packed() As Byte
-        ReDim packed(0 To blocks * Q4BlockBytes - 1)
-        ReadBytes source, VarPtr(packed(0)), blocks * Q4BlockBytes
+        ReDim packed(0 To entry.Bytes - 1)
+        ReadBytes source, VarPtr(packed(0)), entry.Bytes
         Dim block As Long
-        For block = 0 To blocks - 1
-            DecodeQ4Block packed, block * Q4BlockBytes, data, cursor + block * Q4BlockValues, name
-        Next
+        If q8 Then
+            For block = 0 To entry.Values \ Q8BlockValues - 1
+                DecodeQ8Block packed, block * Q8BlockBytes, data, entry.Target + block * Q8BlockValues, name
+            Next
+        Else
+            For block = 0 To entry.Values \ Q4BlockValues - 1
+                DecodeQ4Block packed, block * Q4BlockBytes, data, entry.Target + block * Q4BlockValues, name
+            Next
+        End If
     End Sub
 
     Public Sub DecodeQ4Block(ByRef packed() As Byte, ByVal start As Long, ByRef data() As Single, ByVal cursor As Long, ByVal name As String)
@@ -310,7 +437,20 @@ ReadFailed:
         Next
     End Sub
 
-    Private Sub ReadMetadata(ByRef source As GgufFile, ByRef entry As GgufMetadata, ByRef alignment As LongLong)
+    Public Sub DecodeQ8Block(ByRef packed() As Byte, ByVal start As Long, ByRef data() As Single, ByVal cursor As Long, ByVal name As String)
+        Dim bits As Long = CLng(packed(start)) + CLng(packed(start + 1)) * 256
+        If (bits And &H7C00&) = &H7C00& Then Err.Raise 5, , "Escala Q8_0 no finita: " & name
+        Dim scale As Single = FiniteHalf(bits)
+        ' GGML usa int8_t. Un Byte es sin signo en twinBASIC: extiende con su signo.
+        Dim i As Long
+        For i = 0 To Q8BlockValues - 1
+            Dim weight As Long = packed(start + 2 + i)
+            If weight >= 128 Then weight = weight - 256
+            data(cursor + i) = weight * scale
+        Next
+    End Sub
+
+    Private Sub ReadMetadata(ByRef source As GgufFile, ByRef entry As GgufMetadata, ByRef alignment As LongLong, ByVal maxStringBytes As Long)
         entry.Key = ReadString(source, 65535)
         entry.TypeCode = ReadLong(source)
         entry.ValueOffset = source.Position
@@ -320,7 +460,7 @@ ReadFailed:
             If alignment = 0 Or alignment Mod 8 <> 0 Then Err.Raise 5, "ReadGguf", "Alineación inválida"
             entry.ValueText = CStr(alignment)
         Else
-            entry.ValueText = ReadMetadataValue(source, entry.TypeCode)
+            entry.ValueText = ReadMetadataValue(source, entry.TypeCode, entry.ArrayLength, maxStringBytes)
         End If
     End Sub
 
@@ -336,7 +476,7 @@ ReadFailed:
         tensor.RelativeOffset = ReadSize(source)
     End Sub
 
-    Private Function ReadMetadataValue(ByRef source As GgufFile, ByVal typeCode As Long) As String
+    Private Function ReadMetadataValue(ByRef source As GgufFile, ByVal typeCode As Long, ByRef arrayLength As LongLong, ByVal maxStringBytes As Long) As String
         Dim octet As Byte
         Dim shortValue As Integer
         Dim singleValue As Single
@@ -378,12 +518,12 @@ ReadFailed:
                     ReadMetadataValue = CStr(wide)
                 End If
             Case MetaString
-                ReadMetadataValue = ReadString(source, &H7FFFFFFF)
+                ReadMetadataValue = ReadString(source, maxStringBytes)
             Case MetaArray
                 Dim elementType As Long = ReadLong(source)
-                Dim count As LongLong = ReadSize(source)
-                SkipArray source, elementType, count
-                ReadMetadataValue = MetadataTypeName(elementType) & "[" & count & "]"
+                arrayLength = ReadSize(source)
+                SkipArray source, elementType, arrayLength
+                ReadMetadataValue = MetadataTypeName(elementType) & "[" & arrayLength & "]"
             Case Else
                 Err.Raise 5, "ReadGguf", "Tipo de metadato desconocido: " & UInt32(typeCode)
         End Select

@@ -5,12 +5,17 @@ Module MainModule
     Public Sub Main()
         Dim rawArgs As String = Trim$(Command$())
         Dim args As String = LCase$(rawArgs)
+        Const test15M As String = "--test-stories15m"
+        If args = test15M Or Left$(args, Len(test15M) + 1) = test15M & " " Then
+            TestStories15M Trim$(Mid$(rawArgs, Len(test15M) + 1))
+            Exit Sub
+        End If
         If args = "--test-vocab-gguf" Then
             TestStoriesGguf vbNullString, True
             Exit Sub
         End If
-        If args = "--test-q4-blocks" Then
-            TestQ4Blocks
+        If args = "--test-q4-blocks" Or args = "--test-q8-blocks" Then
+            TestQuantBlocks args = "--test-q8-blocks"
             Exit Sub
         End If
         If args = "--test-gguf-q4_0" Or Left$(args, 17) = "--test-gguf-q4_0 " Then
@@ -31,8 +36,9 @@ Module MainModule
         End If
         Dim name As String = "stories"
         If args = "--cero" Or args = "--test-cero" Then name = "cero"
-        If args = "--stories-gguf" Or args = "--stories-gguf-f16" Or args = "--stories-gguf-q4_0" Then name = Mid$(args, 3)
+        If args = "--stories-gguf" Or args = "--stories-gguf-f16" Or args = "--stories-gguf-q4_0" Or args = "--stories15m" Then name = Mid$(args, 3)
         Dim active As ModelSession
+        On Error GoTo LaunchFailed
         OpenModel name, active
         DescribeModel active
         If App.IsInIDE Or args = "--test" Or args = "--test-cero" Or Not HasStandardInput() Then
@@ -40,6 +46,23 @@ Module MainModule
         Else
             RunConsole active
         End If
+        Exit Sub
+LaunchFailed:
+        PrintLine "Error en Tiznara | " & Err.Description
+        If Not App.IsInIDE Then ExitProcess 1
+    End Sub
+
+    Private Sub TestStories15M(ByVal path As String)
+        On Error GoTo TestFailed
+        If Len(path) >= 2 And Left$(path, 1) = """" And Right$(path, 1) = """" Then path = Mid$(path, 2, Len(path) - 2)
+        Dim active As ModelSession
+        OpenStories15M path, active
+        DescribeModel active
+        VerifyCurrentModel active
+        Exit Sub
+TestFailed:
+        PrintLine "Error en prueba Stories15M | " & Err.Description
+        If Not App.IsInIDE Then ExitProcess 1
     End Sub
 
     Private Sub TestStoriesGguf(ByVal path As String, Optional ByVal compareVocab As Boolean = False, Optional ByVal profile As String = "F32")
@@ -56,6 +79,7 @@ Module MainModule
         Dim model As LlamaModel
         Dim vocab As Vocabulary
         LoadStoriesGguf path, model, vocab
+        If vocab.IsStoriesSpm Then Err.Raise 5, , "Usa --test-stories15m para el vocabulario de 32000 piezas"
         If compareVocab Then
             Dim baseline As Vocabulary
             LoadVocabulary root & "\models\tok512.bin", model.Config.VocabularySize, baseline
@@ -74,33 +98,42 @@ TestFailed:
         If Not App.IsInIDE Then ExitProcess 1
     End Sub
 
-    Private Sub TestQ4Blocks()
+    Private Sub TestQuantBlocks(ByVal q8 As Boolean)
         Const blocks As Long = 4
+        Dim profile As String = "Q4_0", blockBytes As Long = Q4BlockBytes, blockValues As Long = Q4BlockValues
+        If q8 Then
+            profile = "Q8_0": blockBytes = Q8BlockBytes: blockValues = Q8BlockValues
+        End If
         Dim fileNumber As Long = FreeFile(), fileOpen As Boolean
         On Error GoTo TestFailed
-        Dim path As String = App.Path & "\reference\q4_0-blocks.bin"
-        If Len(Dir$(path)) = 0 Then path = App.Path & "\..\reference\q4_0-blocks.bin"
+        Dim fixture As String = "\reference\" & LCase$(profile) & "-blocks.bin"
+        Dim path As String = App.Path & fixture
+        If Len(Dir$(path)) = 0 Then path = App.Path & "\.." & fixture
         Open path For Binary Access Read Lock Write As #fileNumber
         fileOpen = True
-        If LOF(fileNumber) <> blocks * (Q4BlockBytes + 4 * Q4BlockValues) Then Err.Raise 5, , "Tamaño de referencia Q4_0 incorrecto"
+        If LOF(fileNumber) <> blocks * (blockBytes + 4 * blockValues) Then Err.Raise 5, , "Tamaño de referencia incorrecto"
         Dim packed() As Byte, actual() As Single, expected() As Single
-        ReDim packed(0 To Q4BlockBytes - 1), actual(0 To Q4BlockValues - 1), expected(0 To Q4BlockValues - 1)
+        ReDim packed(0 To blockBytes - 1), actual(0 To blockValues - 1), expected(0 To blockValues - 1)
         Dim block As Long, i As Long
         For block = 0 To blocks - 1
             Get #fileNumber, , packed
             Get #fileNumber, , expected
-            DecodeQ4Block packed, 0, actual, 0, "bloque de prueba"
-            For i = 0 To Q4BlockValues - 1
+            If q8 Then
+                DecodeQ8Block packed, 0, actual, 0, "bloque de prueba"
+            Else
+                DecodeQ4Block packed, 0, actual, 0, "bloque de prueba"
+            End If
+            For i = 0 To blockValues - 1
                 If actual(i) <> expected(i) Then Err.Raise 5, , "Diferencia frente a GGML en bloque " & block & ", peso " & i
             Next
         Next
         Close #fileNumber
-        PrintLine "OK | Q4_0 | 128 pesos exactos frente a GGML"
+        PrintLine "OK | " & profile & " | " & blocks * blockValues & " pesos exactos frente a GGML"
         Exit Sub
 TestFailed:
         Dim description As String = Err.Description
         If fileOpen Then Close #fileNumber
-        PrintLine "Error en bloques Q4_0 | " & description
+        PrintLine "Error en bloques " & profile & " | " & description
         If Not App.IsInIDE Then ExitProcess 1
     End Sub
 
@@ -126,8 +159,7 @@ InspectFailed:
     End Sub
 
     ' La referencia tiene dos Long de cabecera y una fila (ID, logits Single) por posición.
-    Private Sub VerifyLogits(ByRef model As LlamaModel, ByVal path As String)
-        Const tolerance As Single = 0.0002!
+    Private Sub VerifyLogits(ByRef model As LlamaModel, ByVal path As String, Optional ByVal tolerance As Double = 0.0002, Optional ByVal rmsTolerance As Double = 0)
         Dim fileNumber As Long = FreeFile()
         Dim fileOpen As Boolean
         On Error GoTo ReadFailed
@@ -153,24 +185,28 @@ InspectFailed:
         Dim position As Long
         Dim tokenId As Long
         Dim candidate As Long
-        Dim maxDifference As Single
+        Dim maxDifference As Double, sumSquares As Double
         For position = 0 To positions - 1
             Get #fileNumber, , tokenId
             Get #fileNumber, , expected
             Forward model, state, tokenId, logits
             For candidate = 0 To vocabulary - 1
-                Dim difference As Single = Abs(logits(candidate) - expected(candidate))
-                If difference > tolerance Then
+                Dim difference As Double = Abs(CDbl(logits(candidate)) - CDbl(expected(candidate)))
+                If Not (difference <= tolerance) Then
                     Err.Raise 5, "VerifyLogits", "Diferencia " & difference & " en posición " & position & ", token " & candidate
                 End If
                 If difference > maxDifference Then maxDifference = difference
+                sumSquares = sumSquares + difference * difference
             Next
             Dim prediction As Long = BestToken(logits)
             If prediction <> BestToken(expected) Then Err.Raise 5, "VerifyLogits", "La predicción difiere en posición " & position
             PrintLine "Pos " & position & " | entra " & tokenId & " | predice " & prediction
         Next
+        Dim total As Double = CDbl(positions) * vocabulary
+        Dim rms As Double = Sqr(sumSquares / total)
+        If rmsTolerance > 0 And rms > rmsTolerance Then Err.Raise 5, "VerifyLogits", "RMS fuera de tolerancia: " & rms
         Close #fileNumber
-        PrintLine "OK | " & positions * vocabulary & " logits | error maximo " & maxDifference
+        PrintLine "OK | " & total & " logits | error maximo " & maxDifference & " | RMS " & rms & " | ganadores " & positions & "/" & positions
         Exit Sub
 
 ReadFailed:
@@ -190,7 +226,14 @@ ReadFailed:
     End Function
 
     Public Sub VerifyCurrentModel(ByRef active As ModelSession)
-        VerifyLogits active.Model, active.ReferencePath
+        If Len(active.QuantizedReferencePath) = 0 Then
+            VerifyLogits active.Model, active.ReferencePath
+        Else
+            PrintLine "Referencia llama.cpp | pesos desempaquetados a F32"
+            VerifyLogits active.Model, active.ReferencePath, 0.0002, 0.00003
+            PrintLine "Referencia llama.cpp | kernels cuantizados del GGUF original"
+            VerifyLogits active.Model, active.QuantizedReferencePath, 0.5, 0.1
+        End If
     End Sub
 
 End Module

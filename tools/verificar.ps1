@@ -16,6 +16,7 @@ $checks = @(
     @{ Arguments = @('--test-gguf', $fixture); Expected = @('Stories260K GGUF F32 | contexto 128', 'OK | 4096 logits') }
     @{ Arguments = @('--test-vocab-gguf'); Expected = @('OK | 512 piezas y puntuaciones') }
     @{ Arguments = @('--test-cero'); Expected = @('OK | 16384 logits') }
+    @{ Arguments = @('--test-q8-blocks'); Expected = @('OK | Q8_0 | 128 pesos exactos frente a GGML') }
     @{
         Arguments = @('--gguf', $fixture)
         Expected = @(

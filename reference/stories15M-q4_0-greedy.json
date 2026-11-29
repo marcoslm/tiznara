@@ -1,0 +1,7 @@
+{
+  "prompt": "Once upon a time",
+  "input_ids": [1, 9038, 2501, 263, 931],
+  "next_token_argmax": [9038, 2501, 263, 931, 29892],
+  "greedy_ids": [29892, 727, 471, 263, 2217, 7826, 4257, 365, 2354, 29889, 2296, 18012, 304, 1708, 5377, 322],
+  "greedy_text": ", there was a little girl named Lily. She loved to play outside and"
+}

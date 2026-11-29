@@ -12,6 +12,8 @@ Module Tokenizer
         StartId As Long
         EndId As Long
         IsCero As Boolean
+        IsStoriesSpm As Boolean
+        MaxPieceBytes As Long
         Cero As CeroBpe
     End Type
 
@@ -62,17 +64,25 @@ ReadFailed:
         vocab.Lookup.CompareMode = vbBinaryCompare
         Dim id As Long
         For id = 0 To UBound(vocab.Pieces)
+            If vocab.Lookup.Exists(vocab.Pieces(id)) Then Err.Raise 5, , "Pieza duplicada en ID " & id
             vocab.Lookup.Add vocab.Pieces(id), id
+            If Len(vocab.Pieces(id)) > vocab.MaxPieceBytes Then vocab.MaxPieceBytes = Len(vocab.Pieces(id))
         Next
-        If Not vocab.Lookup.Exists(" ") Then Err.Raise 5, , "Falta el token de espacio"
+        Dim space As String = " "
+        If vocab.IsStoriesSpm Then space = Utf8FromText(ChrW$(&H2581))
+        If Not vocab.Lookup.Exists(space) Then Err.Raise 5, , "Falta el token de espacio"
         For id = 0 To ByteTokenCount - 1
             If vocab.Pieces(FirstByteToken + id) <> "<0x" & Right$("0" & Hex$(id), 2) & ">" Then Err.Raise 5, , "Orden de tokens de byte inesperado"
         Next
     End Sub
 
-    Public Sub EncodePrompt(ByRef vocab As Vocabulary, ByVal message As String, ByRef ids() As Long)
+    Public Sub EncodePrompt(ByRef vocab As Vocabulary, ByVal message As String, ByRef ids() As Long, Optional ByVal maxPromptTokens As Long = 0)
         If vocab.IsCero Then
             EncodeCeroPrompt vocab, message, ids
+            Exit Sub
+        End If
+        If vocab.IsStoriesSpm Then
+            EncodeStoriesSpm vocab, message, ids, maxPromptTokens
             Exit Sub
         End If
         Dim raw As String = Utf8FromText(message)
@@ -132,14 +142,93 @@ ReadFailed:
         ReDim Preserve ids(0 To count - 1)
     End Sub
 
+    Private Sub EncodeStoriesSpm(ByRef vocab As Vocabulary, ByVal message As String, ByRef ids() As Long, ByVal maxPromptTokens As Long)
+        If Len(message) = 0 Then
+            ReDim ids(0 To 0)
+            ids(0) = vocab.StartId
+            Exit Sub
+        End If
+        ' SPM añade un marcador inicial y escapa cada espacio antes de partir UTF-8.
+        Dim marker As String = ChrW$(&H2581)
+        Dim raw As String = Utf8FromText(marker & Replace$(message, " ", marker))
+        Dim length As Long = Len(raw)
+        If maxPromptTokens > 0 Then
+            If length > CLngLng(maxPromptTokens - 1) * vocab.MaxPieceBytes Then Err.Raise 5, , "La entrada supera los " & maxPromptTokens & " tokens disponibles."
+        End If
+
+        Dim starts() As Long, following() As Long
+        ReDim starts(0 To length), following(0 To length - 1)
+        Dim count As Long, at As Long = 1
+        Do While at <= length
+            starts(count) = at
+            following(count) = count + 1
+            count = count + 1
+            at = at + 1
+            Do While at <= length
+                If (AscW(Mid$(raw, at, 1)) And &HC0) <> &H80 Then Exit Do
+                at = at + 1
+            Loop
+        Loop
+        starts(count) = length + 1
+        ' Equivalente al orden de la cola SPM: puntuación mayor, empate a la izquierda.
+        Do
+            Dim best As Long = -1, bestScore As Single, leftSymbol As Long = 0
+            Do While following(leftSymbol) < count
+                Dim rightSymbol As Long = following(leftSymbol)
+                Dim pair As String = Mid$(raw, starts(leftSymbol), starts(following(rightSymbol)) - starts(leftSymbol))
+                If vocab.Lookup.Exists(pair) Then
+                    Dim score As Single = vocab.Scores(CLng(vocab.Lookup.Item(pair)))
+                    If best < 0 Or score > bestScore Then
+                        best = leftSymbol
+                        bestScore = score
+                    End If
+                End If
+                leftSymbol = rightSymbol
+            Loop
+            If best < 0 Then Exit Do
+            following(best) = following(following(best))
+        Loop
+
+        ReDim ids(0 To length)
+        ids(0) = vocab.StartId
+        Dim used As Long = 1, symbol As Long
+        Do While symbol < count
+            Dim start As Long = starts(symbol), finish As Long = starts(following(symbol))
+            Dim piece As String = Mid$(raw, start, finish - start)
+            If vocab.Lookup.Exists(piece) Then
+                ids(used) = CLng(vocab.Lookup.Item(piece))
+                used = used + 1
+            Else
+                ' llama.cpp usa los tokens byte solo después de las fusiones.
+                For at = start To finish - 1
+                    ids(used) = FirstByteToken + AscW(Mid$(raw, at, 1))
+                    used = used + 1
+                Next
+            End If
+            symbol = following(symbol)
+        Loop
+        ReDim Preserve ids(0 To used - 1)
+    End Sub
+
     Public Function DecodeTokens(ByRef vocab As Vocabulary, ByRef ids() As Long, ByVal count As Long, ByVal previous As Long) As String
-        Dim raw As String
+        Dim raw As String, marker As String
+        If vocab.IsStoriesSpm Then marker = Utf8FromText(ChrW$(&H2581))
         Dim index As Long
         For index = 0 To count - 1
             Dim id As Long = ids(index)
             Dim piece As String = vocab.Pieces(id)
             If vocab.IsCero Then
                 If id < vocab.StartId Then raw = raw & piece
+            ElseIf vocab.IsStoriesSpm Then
+                If id >= FirstByteToken Then
+                    If id < FirstByteToken + ByteTokenCount Then
+                        piece = ChrW$(id - FirstByteToken)
+                    Else
+                        piece = Replace$(piece, marker, " ")
+                    End If
+                    If previous = vocab.StartId And Left$(piece, 1) = " " Then piece = Mid$(piece, 2)
+                    raw = raw & piece
+                End If
             Else
                 If previous = StartToken And Left$(piece, 1) = " " Then piece = Mid$(piece, 2)
                 If id >= FirstByteToken And id < FirstByteToken + ByteTokenCount Then piece = ChrW$(id - FirstByteToken)

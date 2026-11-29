@@ -20,6 +20,18 @@ Desde la raíz, `python tools/preparar_stories_f16.py` genera `models/stories260
 
 Compila el codec de [GGML](../docs/RECURSOS.md#referencia-q4_0) y ejecuta `python tools/preparar_stories_q4_0.py <ruta-al-codec>` desde la raíz. Genera `models/stories260K-q4_0.gguf` a partir del GGUF F32 de arriba; conserva el vocabulario, los vectores de norma y las cinco matrices `ffn_down` de 172 columnas. El resto de matrices pasa a Q4_0, cuyos bloques no pueden cruzar la fila. `--stories-gguf-q4_0` abre esta variante.
 
+## Stories15M mixto Q4_0/Q8_0/F32 (inglés)
+
+Guarda [stories15M-q4_0.gguf](https://huggingface.co/ggml-org/models-moved/resolve/499bc8821c6b12b4e53c5bffcb21ec206f212d81/tinyllamas/stories15M-q4_0.gguf) (19.077.344 bytes) en esta carpeta. Es la variante little-endian de ggml-org, revisión `499bc8821c6b12b4e53c5bffcb21ec206f212d81`. No usar la variante `-be`.
+
+```powershell
+Get-FileHash .\models\stories15M-q4_0.gguf
+```
+
+SHA-256 esperado, igual al [OID LFS publicado](https://huggingface.co/api/models/ggml-org/models-moved/tree/499bc8821c6b12b4e53c5bffcb21ec206f212d81/tinyllamas): `66967fbece6dbe97886593fdbb73589584927e29119ec31f08090732d1861739`.
+
+Inicia con `--stories15m` o cambia con `/modelo stories15m`. La consola necesita solo este GGUF; el contexto es de 128 tokens. `--test-stories15m` compara los logits con [las dos referencias CPU de llama.cpp](../docs/RECURSOS.md#referencia-stories15m-q4_0).
+
 ## cero-micro-es base (español)
 
 Guarda [model.safetensors](https://huggingface.co/Jhonic/cero-micro-es/resolve/dd4e7664d1e852f5d8c7b592af7437372c95c12d/base/model.safetensors) y [tokenizador.json](https://huggingface.co/Jhonic/cero-micro-es/resolve/dd4e7664d1e852f5d8c7b592af7437372c95c12d/base/tokenizador.json) en `originales-cero/`, junto a esta carpeta, y ejecuta con Python desde la raíz del repositorio:

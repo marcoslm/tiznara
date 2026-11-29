@@ -4,7 +4,7 @@ Module Generation
 
     Public Sub RunConsole(ByRef active As ModelSession)
         PrintLine "Escribe el inicio de un cuento y pulsa Intro."
-        PrintLine "Usa /modelo cero (español), /modelo stories o /modelo stories-gguf (inglés)."
+        PrintLine "Usa /modelo cero (español), /modelo stories, /modelo stories-gguf o /modelo stories15m (inglés)."
         PrintLine "También puedes usar /ids, /prueba o /salir. Intro solo empieza un cuento."
         Dim line As String
         Do
@@ -44,7 +44,7 @@ SwitchFailed:
         If isTokenInput Then
             ParseIds Trim$(Mid$(trimmed, 5)), model.Config.VocabularySize, ids
         Else
-            EncodePrompt vocab, line, ids
+            EncodePrompt vocab, line, ids, model.Config.ContextLength - 1
         End If
 
         Dim promptCount As Long = UBound(ids) + 1
@@ -67,7 +67,7 @@ SwitchFailed:
         Dim generatedCount As Long
         Do While generatedCount < budget
             Dim nextId As Long = BestToken(logits)
-            If nextId = vocab.StartId Or nextId = vocab.EndId Then Exit Do
+            If nextId = vocab.EndId Or (Not vocab.IsStoriesSpm And nextId = vocab.StartId) Then Exit Do
             If vocab.IsCero And nextId >= vocab.StartId Then Exit Do
             generated(generatedCount) = nextId
             generatedCount = generatedCount + 1

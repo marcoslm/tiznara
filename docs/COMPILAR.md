@@ -8,9 +8,11 @@ Necesitas twinBASIC, con `twinBASIC.exe` y `bin\twinBASIC_win32.exe`, y los [mod
 2. Selecciona **win64** y pulsa **Build**. Se generará `Build\Tiznara_win64.exe`.
 3. Desde la raíz, ejecuta `.\tools\verificar.ps1`.
 
-El verificador compara los logits de Stories260K desde el checkpoint v0 y desde GGUF, los de Cero desde v0 y la salida del inspector GGUF. Además, coteja las 512 piezas y puntuaciones del vocabulario GGUF con el externo. También genera con la consola real y coteja los IDs y el texto de Stories260K entre v0 y GGUF. Para generar texto, consulta la [guía de uso](../LEEME.txt).
+El verificador compara los logits de Stories260K desde el checkpoint v0 y desde GGUF, los de Cero desde v0 y la salida del inspector GGUF. Además, coteja las 512 piezas y puntuaciones del vocabulario GGUF con el externo y prueba cuatro bloques Q8_0 contra GGML, sin necesitar los pesos de Stories15M. También genera con la consola real y coteja los IDs y el texto de Stories260K entre v0 y GGUF. Para generar texto, consulta la [guía de uso](../LEEME.txt).
 
 Para probar además F16, genera el [fixture](../models/README.md#stories260k-mixto-f16f32) y ejecuta `python tools/verificar_stories_f16.py` desde la raíz. Para Q4_0, prepara el [fixture mixto](../models/README.md#stories260k-mixto-q4_0f32) y ejecuta `python tools/verificar_stories_q4_0.py`. Los dos scripts aceptan como argumento el EXE temporal para probarlo antes de copiarlo.
+
+Con el [GGUF Stories15M](../models/README.md#stories15m-mixto-q4_0q8_0f32-inglés) y el GGUF F32 de Stories260K, ejecuta `python tools/verificar_stories15m.py [EXE]`. Verifica ambas referencias numéricas, la consola autónoma, su contexto y el rechazo de archivos incompatibles; no necesita llama.cpp instalado.
 
 ## Desde PowerShell
 

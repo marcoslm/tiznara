@@ -13,6 +13,12 @@ archivo. Su contexto es de 128 tokens, incluidas entrada y continuación.
 --test-vocab-gguf compara las 512 piezas y puntuaciones con models\tok512.bin;
 ese vocabulario externo solo es necesario para el cotejo y para la ruta v0.
 
+Para Stories15M, usa /modelo stories15m o inicia con --stories15m. Basta
+models\stories15M-q4_0.gguf; no necesita vocabulario ni checkpoint separados.
+Para «Once upon a time», los IDs de este modelo son 1 9038 2501 263 931.
+El contexto es de 128 tokens: la entrada admite hasta 127, para dejar lugar
+al menos a uno de continuación.
+
 Abre Build\Tiznara_win64.exe. Escribe el inicio de un cuento en
 inglés y pulsa Intro. Por ejemplo, escribe «Once upon a time». La consola
 muestra sus IDs y hasta 64 tokens de continuación, como IDs y como texto.
@@ -45,6 +51,10 @@ Después, --stories-gguf-f16 (o /modelo stories-gguf-f16) abre esa variante y
 Para Q4_0, prepara el GGUF según models/README.md. --stories-gguf-q4_0
 (o /modelo stories-gguf-q4_0) abre la consola, --test-gguf-q4_0 coteja
 los logits y --test-q4-blocks verifica cuatro bloques frente a GGML.
+
+--test-stories15m compara los 160.000 logits con cada una de las dos
+referencias CPU de llama.cpp: pesos desempaquetados a F32 y GGUF cuantizado.
+Muestra error máximo, RMS y ganadores. Acepta una ruta GGUF opcional.
 
 Para verificar logits, inspector y paridad de generación en consola, ejecuta
 .\tools\verificar.ps1 desde la raíz.

@@ -5,6 +5,7 @@ Module ModelSelection
         Vocab As Vocabulary
         Title As String
         ReferencePath As String
+        QuantizedReferencePath As String
     End Type
 
     Public Sub OpenModel(ByVal name As String, ByRef active As ModelSession)
@@ -28,6 +29,8 @@ Module ModelSelection
                 LoadStoriesGguf root & "\models\" & stem & ".gguf", candidate.Model, candidate.Vocab
                 candidate.Title = "Stories260K GGUF " & profile & " (inglés)"
                 candidate.ReferencePath = root & "\reference\" & stem & "-logits.bin"
+            Case "stories15m"
+                OpenStories15M vbNullString, candidate
             Case "cero"
                 LoadCheckpoint root & "\models\cero-micro-es.bin", candidate.Model
                 candidate.Model.Config.NormEpsilon = 0.000001!
@@ -35,9 +38,19 @@ Module ModelSelection
                 candidate.Title = "cero-micro-es (español)"
                 candidate.ReferencePath = root & "\reference\cero-micro-logits.bin"
             Case Else
-                Err.Raise 5, "OpenModel", "Modelos disponibles: cero, stories, stories-gguf, stories-gguf-f16 y stories-gguf-q4_0."
+                Err.Raise 5, "OpenModel", "Modelos disponibles: cero, stories, stories-gguf, stories-gguf-f16, stories-gguf-q4_0 y stories15m."
         End Select
         active = candidate
+    End Sub
+
+    Public Sub OpenStories15M(ByVal path As String, ByRef active As ModelSession)
+        Dim root As String = ProjectDirectory()
+        If Len(path) = 0 Then path = root & "\models\stories15M-q4_0.gguf"
+        LoadStoriesGguf path, active.Model, active.Vocab
+        If Not active.Vocab.IsStoriesSpm Then Err.Raise 5, , "Stories15M requiere el vocabulario de 32000 piezas"
+        active.Title = "Stories15M GGUF Q4_0 (inglés)"
+        active.ReferencePath = root & "\reference\stories15M-dequant-f32-logits.bin"
+        active.QuantizedReferencePath = root & "\reference\stories15M-q4_0-logits.bin"
     End Sub
 
     Public Sub DescribeModel(ByRef active As ModelSession)

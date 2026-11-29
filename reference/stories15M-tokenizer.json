@@ -1,0 +1,12 @@
+{
+  "bos": 1,
+  "eos": 2,
+  "cases": [
+    {"text": "Once upon a time", "ids": [1, 9038, 2501, 263, 931], "decoded": "Once upon a time"},
+    {"text": "  Once  upon", "ids": [1, 259, 9038, 29871, 2501], "decoded": "  Once  upon"},
+    {"text": "niño 🐈", "ids": [1, 6836, 8266, 29871, 243, 162, 147, 139], "decoded": "niño 🐈"},
+    {"text": "", "ids": [1], "decoded": ""}
+  ],
+  "explicit":
+    {"ids": [1, 0, 30143, 2, 13, 243, 162, 147, 139], "decoded": "[EMPTY_30143]\u000a🐈"}
+}
