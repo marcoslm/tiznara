@@ -2,7 +2,7 @@
 
 ## Estado y siguiente hito
 
-Verificado en Windows x64 con twinBASIC beta 1049 el 29 de noviembre de 2026. Desde DSH se importó `src`, se generó un EXE nuevo en una carpeta temporal y pasaron las tres comprobaciones. Solo el arranque del IDE requirió aprobación puntual fuera del sandbox por un error de acceso de WebView2. No se reemplazó el EXE del workspace. [Procedimiento](docs/COMPILAR.md)
+Verificado en Windows x64 con twinBASIC beta 1049 el 29 de noviembre de 2026. Se importó `src` y un EXE nuevo compilado en una carpeta temporal pasó las tres comprobaciones. El EXE publicado en `Build/` es anterior a esa compilación. [Procedimiento](docs/COMPILAR.md)
 
 | Modelo | Checkpoint y vocabulario | Modelo y prueba de logits |
 | --- | --- | --- |

@@ -36,6 +36,5 @@ models. Para inspeccionar otro GGUF, pasa su ruta al mismo comando.
 
   .\Build\Tiznara_win64.exe --gguf models\stories260K.gguf
 
-Para preparar los modelos, consulta models/README.md. Para generar el EXE
-u obtener la variante del verificador para terminales no interactivas,
+Para preparar los modelos, consulta models/README.md. Para generar el EXE,
 consulta docs/COMPILAR.md.
