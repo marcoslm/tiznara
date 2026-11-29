@@ -1,0 +1,96 @@
+Module Benchmark
+
+    Private Const BenchPrompt As String = "1,403,407,261,378,432,383,286"
+    Private Const DecodeSteps As Long = 24
+    Private Const CacheCapacity As Long = 128
+
+    Private Type ProcessMemoryCountersEx
+        cb As Long
+        PageFaultCount As Long
+        PeakWorkingSetSize As LongPtr
+        WorkingSetSize As LongPtr
+        QuotaPeakPagedPoolUsage As LongPtr
+        QuotaPagedPoolUsage As LongPtr
+        QuotaPeakNonPagedPoolUsage As LongPtr
+        QuotaNonPagedPoolUsage As LongPtr
+        PagefileUsage As LongPtr
+        PeakPagefileUsage As LongPtr
+        PrivateUsage As LongPtr
+    End Type
+
+    Private Declare PtrSafe Function QueryPerformanceCounter Lib "kernel32" (ByRef ticks As LongLong) As Long
+    Private Declare PtrSafe Function QueryPerformanceFrequency Lib "kernel32" (ByRef frequency As LongLong) As Long
+    Private Declare PtrSafe Function GetCurrentProcess Lib "kernel32" () As LongPtr
+    Private Declare PtrSafe Function GetProcessMemoryInfo Lib "kernel32" Alias "K32GetProcessMemoryInfo" (ByVal process As LongPtr, ByRef counters As ProcessMemoryCountersEx, ByVal size As Long) As Long
+
+    Private Function ReadClock() As LongLong
+        Dim ticks As LongLong
+        If QueryPerformanceCounter(ticks) = 0 Then Err.Raise 5, , "No se pudo leer el reloj del benchmark"
+        Return ticks
+    End Function
+
+    Private Sub ReadMemory(ByRef counters As ProcessMemoryCountersEx)
+        counters.cb = LenB(counters)
+        If GetProcessMemoryInfo(GetCurrentProcess(), counters, counters.cb) = 0 Then Err.Raise 5, , "No se pudo medir la memoria privada"
+    End Sub
+
+    ' Protocolo con tools/medir_stories.py. No hay tokenización ni salida de texto
+    ' dentro de las fases cronometradas. OpenModel y Forward son los de consola.
+    Public Sub BenchmarkModel(ByVal name As String)
+        If name <> "stories-gguf-q4_0" And name <> "stories15m" Then Err.Raise 5, , "Uso: --bench stories-gguf-q4_0|stories15m (ver tools/medir_stories.py)"
+        Dim frequency As LongLong
+        If QueryPerformanceFrequency(frequency) = 0 Then Err.Raise 5, , "No se pudo leer la frecuencia del reloj"
+        Dim active As ModelSession, initial As ProcessMemoryCountersEx, loaded As ProcessMemoryCountersEx
+        Dim prompt() As String = Split(BenchPrompt, ",")
+        Dim decoded(0 To DecodeSteps - 1) As Long
+        ReadMemory initial
+        Dim start As LongLong = ReadClock()
+        OpenModel name, active
+        Dim loadTicks As LongLong = ReadClock() - start
+        ReadMemory loaded
+
+        Dim cfg As LlamaConfig = active.Model.Config
+        If CacheCapacity > cfg.ContextLength Or UBound(prompt) + 1 + DecodeSteps > CacheCapacity Then Err.Raise 5, , "Contexto insuficiente para el benchmark"
+        Dim weights As LongLong = (CLngLng(UBound(active.Model.Data)) + 1) * LenB(active.Model.Data(0))
+        Dim kv As LongLong = CLngLng(cfg.LayerCount) * cfg.KeyWidth * CacheCapacity * 2 * LenB(active.Model.Data(0))
+        PrintLine "BENCH_LOAD model=" & name & " version=1 clock_hz=" & frequency & " load_ticks=" & loadTicks & _
+                  " baseline_private=" & initial.PrivateUsage & " baseline_peak=" & initial.PeakPagefileUsage & _
+                  " load_private=" & loaded.PrivateUsage & " load_peak=" & loaded.PeakPagefileUsage & _
+                  " weights_bytes=" & weights & " kv_bytes=" & kv & " ctx_model=" & cfg.ContextLength & _
+                  " ctx=" & CacheCapacity & " prompt_ids=" & BenchPrompt & " decode_steps=" & DecodeSteps
+        ' El monitor inicia la siguiente fase solo después de recoger el pico de carga.
+        Dim command As String
+        If Not ReadConsoleLine(command) Then Err.Raise 5, , "Falta el monitor de memoria del benchmark"
+        If command <> "go" Then Err.Raise 5, , "Comando de benchmark inválido"
+
+        Dim before As ProcessMemoryCountersEx, ended As ProcessMemoryCountersEx
+        Dim state As SequenceState, logits() As Single, i As Long
+        ReadMemory before
+        start = ReadClock()
+        InitSequence cfg, CacheCapacity, state
+        Dim setupTicks As LongLong = ReadClock() - start
+        start = ReadClock()
+        For i = 0 To UBound(prompt)
+            Forward active.Model, state, CLng(prompt(i)), logits
+        Next
+        Dim promptTicks As LongLong = ReadClock() - start
+        start = ReadClock()
+        For i = 0 To DecodeSteps - 1
+            decoded(i) = BestToken(logits)
+            ' Consume exactamente DecodeSteps tokens, incluso si aparece EOS.
+            Forward active.Model, state, decoded(i), logits
+        Next
+        Dim decodeTicks As LongLong = ReadClock() - start
+        ReadMemory ended
+
+        Dim labels(0 To DecodeSteps - 1) As String
+        For i = 0 To DecodeSteps - 1
+            labels(i) = CStr(decoded(i))
+        Next
+        PrintLine "BENCH_DONE setup_ticks=" & setupTicks & " prompt_ticks=" & promptTicks & " decode_ticks=" & decodeTicks & _
+                  " inference_start_private=" & before.PrivateUsage & " inference_start_peak=" & before.PeakPagefileUsage & _
+                  " inference_end_private=" & ended.PrivateUsage & " inference_end_peak=" & ended.PeakPagefileUsage & _
+                  " end_pos=" & state.Position & " decoded_ids=" & Join(labels, ",")
+    End Sub
+
+End Module

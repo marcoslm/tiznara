@@ -59,6 +59,15 @@ Muestra error máximo, RMS y ganadores. Acepta una ruta GGUF opcional.
 Para verificar logits, inspector y paridad de generación en consola, ejecuta
 .\tools\verificar.ps1 desde la raíz.
 
+Medición de rendimiento
+
+Con los GGUF Q4_0 de Stories260K y Stories15M, el controlador mide carga,
+procesamiento del prompt, generación y pico privado de ambos modelos:
+
+  python tools/medir_stories.py --twinbasic 0.15.1050 --output stories-medicion.json
+
+Consulta docs/MEDICIONES.md para reproducir e interpretar la línea base.
+
 Inspección de GGUF
 
 Desde la raíz, puedes inspeccionar el Stories260K de ggml-org que está en

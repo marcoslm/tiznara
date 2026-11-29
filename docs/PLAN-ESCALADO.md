@@ -1,6 +1,6 @@
 # Plan de escalado de Tiznara
 
-El primer objetivo es generar con **Stories15M Q4_0** y medir el coste de escalar el motor Llama. El objetivo posterior es ejecutar **LFM3-1.7B de texto en Q4_0** en twinBASIC. Los hitos 1 y 2 están verificados; los hitos 3–6 están pendientes. Los resultados y las regresiones existentes están en [DESARROLLO.md](../DESARROLLO.md).
+El primer objetivo es generar con **Stories15M Q4_0** y medir el coste de escalar el motor Llama. El objetivo posterior es ejecutar **LFM3-1.7B de texto en Q4_0** en twinBASIC. Los hitos 1–3 están verificados; los hitos 4–6 están pendientes. Los resultados y las regresiones existentes están en [DESARROLLO.md](../DESARROLLO.md).
 
 ## Hito 1 · Auditar Stories15M y fijar la referencia
 
@@ -30,6 +30,8 @@ El primer objetivo es generar con **Stories15M Q4_0** y medir el coste de escala
 
 **Cierre.** Tabla reproducible con los dos modelos y un presupuesto explícito antes de intentar alojar LFM3 en memoria.
 
+**Resultado verificado.** [Línea base reproducible](MEDICIONES.md#resultados) con cinco repeticiones por modelo, sin cambiar `Forward`. Stories15M alcanza 3,92 tok/s de generación y un pico de carga de 196,90 MiB. El [presupuesto provisional de LFM3](MEDICIONES.md#presupuesto-provisional-para-lfm3) fija 128 tokens de contexto y ≤ 2,5 GiB de pico privado; hay que evitar una segunda copia de los pesos al cargar.
+
 ## Hito 4 · Multiplicar con pesos Q4_0 compactos
 
 1. Mantener las matrices Q4_0 en bloques GGML y hacer que `MatVec` consuma una fila por bloques. Empezar con un producto escalar acumulado en `Single` y conservar el camino actual para los tensores F32/F16. Incluir la lectura de una fila de embedding y la proyección de salida cuando usen pesos compactos o compartidos.
@@ -40,7 +42,7 @@ El primer objetivo es generar con **Stories15M Q4_0** y medir el coste de escala
 
 ## Hito 5 · Auditar LFM3-1.7B de texto
 
-1. Fijar revisión, nombre exacto y SHA-256 del **Q4_0 estándar** de Liquid AI. La publicación incluye otras variantes, entre ellas QAD. Inventariar los tipos reales por tensor, parámetros, disposición, vocabulario y formato de prompt. Ejecutar ese mismo archivo en una versión compatible de llama.cpp y guardar los IDs, logits y salidas intermedias que servirán para depurar. [Publicación de los GGUF](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF)
+1. Fijar revisión, nombre exacto y SHA-256 de un **Q4_0 estándar, no QAD**, del checkpoint de Liquid AI. Su publicación solo ofrece Q4_0 en variante QAD en la fecha del hito 3: si sigue así, decidir entre cuantizar desde el F16 oficial con llama.cpp o auditar una conversión comunitaria directa. [Candidato usado solo para presupuestar](MEDICIONES.md#presupuesto-provisional-para-lfm3). Inventariar los tipos reales por tensor, parámetros, disposición, vocabulario y formato de prompt. Ejecutar ese mismo archivo en una versión compatible de llama.cpp y guardar los IDs, logits y salidas intermedias que servirán para depurar. [Publicación de los GGUF](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF)
 2. Trazar el mapa de las 24 capas a partir del archivo y el grafo de referencia. Identificar convolución causal con estado, atención de ventana, atención global, compuertas por cabeza, RoPE parcial y orden de normalización. Dimensionar por separado el estado de convolución, las cachés de atención y los pesos. [Arquitectura de Liquid AI](https://www.liquid.ai/blog/lfm3)
 3. Decidir con el inventario si se puede reutilizar el almacenamiento compacto del hito 4 y qué tipos u operaciones faltan. Acotar la primera prueba a CPU, texto, una secuencia y un contexto corto.
 

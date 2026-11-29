@@ -5,6 +5,11 @@ Module MainModule
     Public Sub Main()
         Dim rawArgs As String = Trim$(Command$())
         Dim args As String = LCase$(rawArgs)
+        If args = "--bench" Or Left$(args, 8) = "--bench " Then
+            On Error GoTo LaunchFailed
+            BenchmarkModel Trim$(Mid$(args, 9))
+            Exit Sub
+        End If
         Const test15M As String = "--test-stories15m"
         If args = test15M Or Left$(args, Len(test15M) + 1) = test15M & " " Then
             TestStories15M Trim$(Mid$(rawArgs, Len(test15M) + 1))

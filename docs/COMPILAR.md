@@ -14,6 +14,8 @@ Para probar además F16, genera el [fixture](../models/README.md#stories260k-mix
 
 Con el [GGUF Stories15M](../models/README.md#stories15m-mixto-q4_0q8_0f32-inglés) y el GGUF F32 de Stories260K, ejecuta `python tools/verificar_stories15m.py [EXE]`. Verifica ambas referencias numéricas, la consola autónoma, su contexto y el rechazo de archivos incompatibles; no necesita llama.cpp instalado.
 
+Para medir Stories260K y Stories15M con el mismo EXE, usa el [procedimiento de benchmark](MEDICIONES.md#cómo-reproducirla) después de copiar los dos GGUF al proyecto temporal. No ejecutes otras pruebas durante la serie de medición.
+
 ## Desde PowerShell
 
 Ejecuta los bloques desde la raíz, en la misma sesión. Ajusta `$twinBasic` si lo instalaste en otra carpeta. Se compila en una carpeta temporal para no sustituir el EXE anterior hasta verificar el nuevo.
