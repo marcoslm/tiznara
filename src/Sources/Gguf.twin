@@ -23,6 +23,7 @@ Module Gguf
         Key As String
         TypeCode As Long
         ValueText As String
+        ValueOffset As LongLong ' Inicio del valor (antes de tipo y longitud en un array).
     End Type
 
     Public Type GgufTensor
@@ -59,15 +60,16 @@ Module Gguf
 
     Public Sub ReadGguf(ByVal path As String, ByRef info As GgufInfo)
         Dim unused As LlamaModel
-        OpenGguf path, info, unused, False
+        Dim unusedVocab As Vocabulary
+        OpenGguf path, info, unused, unusedVocab, False
     End Sub
 
-    Public Sub LoadStoriesGguf(ByVal path As String, ByRef model As LlamaModel)
+    Public Sub LoadStoriesGguf(ByVal path As String, ByRef model As LlamaModel, ByRef vocab As Vocabulary)
         Dim info As GgufInfo
-        OpenGguf path, info, model, True
+        OpenGguf path, info, model, vocab, True
     End Sub
 
-    Private Sub OpenGguf(ByVal path As String, ByRef info As GgufInfo, ByRef model As LlamaModel, ByVal loadWeights As Boolean)
+    Private Sub OpenGguf(ByVal path As String, ByRef info As GgufInfo, ByRef model As LlamaModel, ByRef vocab As Vocabulary, ByVal loadWeights As Boolean)
         Dim source As GgufFile
         Dim parsed As GgufInfo
         On Error GoTo ReadFailed
@@ -119,6 +121,7 @@ Module Gguf
         Next
 
         If loadWeights Then
+            ReadStoriesVocabulary source, parsed, vocab
             ReadStoriesWeights source, parsed, model
         Else
             info = parsed
@@ -132,15 +135,54 @@ ReadFailed:
         Err.Raise 5, "ReadGguf", path & " | byte " & source.Position & " | " & description
     End Sub
 
-    Private Sub ExpectMeta(ByRef info As GgufInfo, ByVal key As String, ByVal kind As Long, ByVal expected As String)
+    Private Function ExpectMeta(ByRef info As GgufInfo, ByVal key As String, ByVal kind As Long, ByVal expected As String) As LongLong
         Dim matches As Long, i As Long
         For i = 0 To info.MetadataCount - 1
             If info.Metadata(i).Key = key Then
                 matches = matches + 1
+                ExpectMeta = info.Metadata(i).ValueOffset
                 If info.Metadata(i).TypeCode <> kind Or info.Metadata(i).ValueText <> expected Then Err.Raise 5, , "Metadato incompatible: " & key
             End If
         Next
         If matches <> 1 Then Err.Raise 5, , "Metadato ausente o duplicado: " & key
+    End Function
+
+    Private Sub SeekVocabArray(ByRef source As GgufFile, ByRef info As GgufInfo, ByVal field As String, ByVal shape As String)
+        Dim start As LongLong = ExpectMeta(info, "tokenizer.ggml." & field, MetaArray, shape)
+        ' El inspector ya validó el tipo (4 bytes), la longitud (8) y el rango.
+        If SetFilePointerEx(source.Handle, start + 12, source.Position, 0) = 0 Then Err.Raise 5, , "No se pudo buscar: " & field
+    End Sub
+
+    Private Sub ReadStoriesVocabulary(ByRef source As GgufFile, ByRef info As GgufInfo, ByRef vocab As Vocabulary)
+        ExpectMeta info, "tokenizer.ggml.model", MetaString, "llama"
+        ExpectMeta info, "tokenizer.ggml.unknown_token_id", MetaUInt32, "0"
+        ExpectMeta info, "tokenizer.ggml.bos_token_id", MetaUInt32, "1"
+        ExpectMeta info, "tokenizer.ggml.eos_token_id", MetaUInt32, "2"
+        vocab.StartId = StartToken: vocab.EndId = EndToken
+        ReDim vocab.Pieces(0 To 511), vocab.Scores(0 To 511)
+        SeekVocabArray source, info, "token_type", "INT32[512]"
+        Dim id As Long, expected As Long
+        For id = 0 To 511
+            Select Case id
+                Case 0: expected = 2 ' unknown
+                Case 1, 2: expected = 3 ' control
+                Case 3 To 258: expected = 6 ' byte
+                Case Else: expected = 1 ' normal
+            End Select
+            If ReadLong(source) <> expected Then Err.Raise 5, , "Tipo de pieza incompatible en ID " & id
+        Next
+        SeekVocabArray source, info, "scores", "FLOAT32[512]"
+        ReadBytes source, VarPtr(vocab.Scores(0)), 512 * 4
+        SeekVocabArray source, info, "tokens", "STRING[512]"
+        For id = 0 To 511
+            Dim piece As String = ReadString(source, 128)
+            If Len(piece) = 0 Then Err.Raise 5, , "Pieza vacía en ID " & id
+            If id = 0 And piece <> "<unk>" Or id = 1 And piece <> "<s>" Or id = 2 And piece <> "</s>" Then Err.Raise 5, , "Pieza especial incompatible en ID " & id
+            If id = 1 Or id = 2 Then piece = vbLf & piece & vbLf
+            If id >= 259 Then piece = Replace$(piece, ChrW$(&H2581), " ")
+            vocab.Pieces(id) = Utf8FromText(piece)
+        Next
+        IndexStoriesVocabulary vocab
     End Sub
 
     ' Perfil deliberadamente limitado al GGUF Stories260K auditado.
@@ -154,7 +196,6 @@ ReadFailed:
         ExpectMeta info, "llama.rope.dimension_count", MetaUInt32, "8"
         ExpectMeta info, "llama.context_length", MetaUInt32, "128"
         ExpectMeta info, "llama.attention.layer_norm_rms_epsilon", MetaFloat32, CStr(0.00001!)
-        ExpectMeta info, "tokenizer.ggml.tokens", MetaArray, "STRING[512]"
         If info.TensorCount <> 48 Then Err.Raise 5, , "Stories260K necesita 48 tensores"
         Dim cfg As LlamaConfig
         cfg.Width = 64: cfg.HiddenWidth = 172: cfg.LayerCount = 5
@@ -207,6 +248,7 @@ ReadFailed:
     Private Sub ReadMetadata(ByRef source As GgufFile, ByRef entry As GgufMetadata, ByRef alignment As LongLong)
         entry.Key = ReadString(source, 65535)
         entry.TypeCode = ReadLong(source)
+        entry.ValueOffset = source.Position
         If entry.Key = "general.alignment" Then
             If entry.TypeCode <> MetaUInt32 Then Err.Raise 5, "ReadGguf", "general.alignment debe ser UINT32"
             alignment = UInt32(ReadLong(source))

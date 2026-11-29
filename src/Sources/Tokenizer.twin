@@ -31,8 +31,6 @@ Module Tokenizer
         vocab.StartId = StartToken
         vocab.EndId = EndToken
         ReDim vocab.Pieces(0 To size - 1), vocab.Scores(0 To size - 1)
-        Set vocab.Lookup = CreateObject("Scripting.Dictionary")
-        vocab.Lookup.CompareMode = vbBinaryCompare
         Dim id As Long
         Dim bytes() As Byte
         For id = 0 To size - 1
@@ -46,15 +44,9 @@ Module Tokenizer
             ReDim bytes(0 To pieceLength - 1)
             Get #fileNumber, , bytes
             vocab.Pieces(id) = ByteString(bytes)
-            vocab.Lookup.Add vocab.Pieces(id), id
         Next
         If Seek(fileNumber) - 1 <> length Then Err.Raise 5, "LoadVocabulary", "Tamaño de vocabulario inesperado"
-        If Not vocab.Lookup.Exists(" ") Then Err.Raise 5, "LoadVocabulary", "Falta el token de espacio"
-        For id = 0 To ByteTokenCount - 1
-            If vocab.Pieces(FirstByteToken + id) <> "<0x" & Right$("0" & Hex$(id), 2) & ">" Then
-                Err.Raise 5, "LoadVocabulary", "Orden de tokens de byte inesperado"
-            End If
-        Next
+        IndexStoriesVocabulary vocab
         Close #fileNumber
         Exit Sub
 
@@ -63,6 +55,19 @@ ReadFailed:
         Dim description As String = Err.Description
         If fileOpen Then Close #fileNumber
         Err.Raise number, "LoadVocabulary", path & " | " & description
+    End Sub
+
+    Public Sub IndexStoriesVocabulary(ByRef vocab As Vocabulary)
+        Set vocab.Lookup = CreateObject("Scripting.Dictionary")
+        vocab.Lookup.CompareMode = vbBinaryCompare
+        Dim id As Long
+        For id = 0 To UBound(vocab.Pieces)
+            vocab.Lookup.Add vocab.Pieces(id), id
+        Next
+        If Not vocab.Lookup.Exists(" ") Then Err.Raise 5, , "Falta el token de espacio"
+        For id = 0 To ByteTokenCount - 1
+            If vocab.Pieces(FirstByteToken + id) <> "<0x" & Right$("0" & Hex$(id), 2) & ">" Then Err.Raise 5, , "Orden de tokens de byte inesperado"
+        Next
     End Sub
 
     Public Sub EncodePrompt(ByRef vocab As Vocabulary, ByVal message As String, ByRef ids() As Long)

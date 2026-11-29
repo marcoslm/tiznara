@@ -4,6 +4,6 @@ Empecé Tiznara para aprender cómo funcionan por dentro los motores de inferenc
 
 Desarrollo Tiznara con amplia ayuda de agentes de código de IA en distintos entornos. Sé usar la IA, pero aún estoy aprendiendo cómo funciona la inferencia y qué papel tienen muchos de sus componentes. Los agentes me ayudan a implementar y comprobar el código, y a entender por qué funciona. Ojalá el proyecto también le sirva a quien quiera aprender lo mismo partiendo de un lenguaje que ya conoce.
 
-Tiznara es un experimento escrito en twinBASIC para Windows x64. La consola genera continuaciones con dos modelos pequeños: Stories260K en inglés y cero-micro-es en español. También inspecciona archivos GGUF. Con `--stories-gguf`, la consola genera texto directamente con los pesos F32 de Stories260K y el vocabulario externo habitual; `--test-gguf` comprueba sus 4.096 logits de referencia.
+Tiznara es un experimento escrito en twinBASIC para Windows x64. La consola genera continuaciones con dos modelos pequeños: Stories260K en inglés y cero-micro-es en español. También inspecciona archivos GGUF. Con `--stories-gguf`, la consola genera texto directamente con un único archivo de Stories260K que contiene los pesos F32 y su vocabulario; `--test-gguf` comprueba sus 4.096 logits de referencia.
 
 Para probarlo, descarga o prepara los [modelos](models/README.md) y sigue la [guía de compilación](docs/COMPILAR.md). La [guía de uso](LEEME.txt) explica los comandos de la consola. Los modelos y el ejecutable no se incluyen en el repositorio.

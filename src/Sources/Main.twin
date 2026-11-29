@@ -5,6 +5,10 @@ Module MainModule
     Public Sub Main()
         Dim rawArgs As String = Trim$(Command$())
         Dim args As String = LCase$(rawArgs)
+        If args = "--test-vocab-gguf" Then
+            TestStoriesGguf vbNullString, True
+            Exit Sub
+        End If
         If args = "--test-gguf" Or Left$(args, 12) = "--test-gguf " Then
             TestStoriesGguf Trim$(Mid$(rawArgs, 12))
             Exit Sub
@@ -26,14 +30,27 @@ Module MainModule
         End If
     End Sub
 
-    Private Sub TestStoriesGguf(ByVal path As String)
+    Private Sub TestStoriesGguf(ByVal path As String, Optional ByVal compareVocab As Boolean = False)
         On Error GoTo TestFailed
         Dim root As String = App.Path
-        If Len(Dir$(root & "\reference\stories260K-logits.bin")) = 0 Then root = root & "\.."
+        Dim marker As String = "\reference\stories260K-logits.bin"
+        If compareVocab Then marker = "\models\tok512.bin"
+        If Len(Dir$(root & marker)) = 0 Then root = root & "\.."
         If Len(path) = 0 Then path = root & "\models\stories260K.gguf"
         If Len(path) >= 2 And Left$(path, 1) = """" And Right$(path, 1) = """" Then path = Mid$(path, 2, Len(path) - 2)
         Dim model As LlamaModel
-        LoadStoriesGguf path, model
+        Dim vocab As Vocabulary
+        LoadStoriesGguf path, model, vocab
+        If compareVocab Then
+            Dim baseline As Vocabulary
+            LoadVocabulary root & "\models\tok512.bin", model.Config.VocabularySize, baseline
+            Dim id As Long
+            For id = 0 To model.Config.VocabularySize - 1
+                If StrComp(vocab.Pieces(id), baseline.Pieces(id), vbBinaryCompare) <> 0 Or vocab.Scores(id) <> baseline.Scores(id) Then Err.Raise 5, , "Diferencia de vocabulario en ID " & id
+            Next
+            PrintLine "OK | 512 piezas y puntuaciones | vocabulario GGUF frente a v0"
+            Exit Sub
+        End If
         PrintLine "Stories260K GGUF F32 | contexto " & model.Config.ContextLength
         VerifyLogits model, root & "\reference\stories260K-logits.bin"
         Exit Sub

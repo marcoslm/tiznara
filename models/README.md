@@ -10,7 +10,7 @@ Git no incluye los pesos ni los vocabularios. Después de clonar el repositorio,
 | `tok512.bin` | [Vocabulario de 512 tokens](https://huggingface.co/karpathy/tinyllamas/resolve/0bd21da/stories260K/tok512.bin) |
 | `stories260K.gguf` | [GGUF de ggml-org](https://huggingface.co/ggml-org/tiny-llamas/resolve/6e091d8/stories260K.gguf) |
 
-El checkpoint y el vocabulario se usan para inferencia. El GGUF solo se usa para inspección y para la tercera comprobación del verificador. Las huellas SHA-256 están en [Recursos](../docs/RECURSOS.md#integridad).
+Para la consola `--stories-gguf` basta con `stories260K.gguf`: contiene los pesos y el vocabulario. La consola v0 usa `stories260K.bin` y `tok512.bin`. Conserva los tres para las pruebas de paridad. Las huellas SHA-256 están en [Recursos](../docs/RECURSOS.md#integridad).
 
 ## cero-micro-es base (español)
 

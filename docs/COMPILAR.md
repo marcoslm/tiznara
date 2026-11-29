@@ -8,7 +8,7 @@ Necesitas twinBASIC, con `twinBASIC.exe` y `bin\twinBASIC_win32.exe`, y los [mod
 2. Selecciona **win64** y pulsa **Build**. Se generará `Build\Tiznara_win64.exe`.
 3. Desde la raíz, ejecuta `.\tools\verificar.ps1`.
 
-El verificador compara los logits de Stories260K desde el checkpoint v0 y desde GGUF, los de Cero desde v0 y la salida del inspector GGUF. También genera con la consola real y coteja los IDs y el texto de Stories260K entre v0 y GGUF. Para generar texto, consulta la [guía de uso](../LEEME.txt).
+El verificador compara los logits de Stories260K desde el checkpoint v0 y desde GGUF, los de Cero desde v0 y la salida del inspector GGUF. Además, coteja las 512 piezas y puntuaciones del vocabulario GGUF con el externo. También genera con la consola real y coteja los IDs y el texto de Stories260K entre v0 y GGUF. Para generar texto, consulta la [guía de uso](../LEEME.txt).
 
 ## Desde PowerShell
 
