@@ -33,6 +33,33 @@ python tools/verificar_stories_f16.py
 
 SHA-256 del GGUF generado: `91881677380bbab20943f767310ddfde957398bf2c3feb806958fbc0e2113c3e`. De la referencia F16: `bdc0415b461cc4863ac0238c5ced952cc257f167d142b76daa86390850385883`.
 
+## Referencia Q4_0
+
+El [codec de referencia](../reference/q4_0_codec.c) llama a `ggml_quantize_chunk` y al `to_float` de Q4_0, que usa [`dequantize_row_q4_0`](https://github.com/ggml-org/ggml/blob/bb877c0c51f38c52ee2d5e41d58e3d0c20f3fed4/src/ggml-quants.c#L462-L480). Los [bloques de prueba](../reference/q4_0-blocks.bin) contienen cuatro registros de 18 bytes Q4_0 seguidos de los 32 F32 esperados para cada uno (escalas positiva, negativa, subnormal y cero). La [referencia de logits](../reference/stories260K-q4_0-logits.bin) usa `llama2.c` sobre el checkpoint v0 descomprimido por GGML y toma los IDs de entrada de la referencia F32, no los que vaya prediciendo. Esto aísla el efecto de cuantizar frente a F32.
+
+Para compilar el codec en una terminal de desarrollador de Visual Studio x64, desde la raíz y con una copia de GGML en la revisión [`bb877c0`](https://github.com/ggml-org/ggml/tree/bb877c0c51f38c52ee2d5e41d58e3d0c20f3fed4):
+
+```powershell
+$ggml = 'C:\ruta\a\ggml'
+$build = Join-Path $env:TEMP 'ggml-tiznara-q4'
+cmake -S $ggml -B $build -G 'Visual Studio 17 2022' -A x64 -DBUILD_SHARED_LIBS=OFF -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF -DGGML_NATIVE=OFF
+cmake --build $build --config Release --target ggml-base
+$codec = Join-Path $build 'q4_0_codec.exe'
+cl /nologo /MD /O2 /I "$ggml\include" reference\q4_0_codec.c "$build\src\Release\ggml-base.lib" /Fe:"$codec"
+python tools/preparar_stories_q4_0.py $codec
+python tools/verificar_stories_q4_0.py
+```
+
+Para regenerar también las referencias, compila el generador de `llama2.c` como en F16 y ejecuta:
+
+```powershell
+$v0 = Join-Path $env:TEMP 'stories260K-q4_0-v0.bin'
+python tools/preparar_stories_q4_0.py $codec --checkpoint $v0 --blocks reference/q4_0-blocks.bin
+& "$env:TEMP\make_logits.exe" $v0 reference\stories260K-q4_0-logits.bin reference\stories260K-logits.bin
+```
+
+SHA-256 del GGUF generado: `b4163279daf9f719421f27e91a658936119c70ad7ad1455267bc98b0165e105e`. De los bloques: `d00ea3558e23b82ea27a388dd1bb15b4ae39d93b680447497d312e3f9d34d332`. De la referencia de logits: `2e20cc7eb4c367c070497bc8022447c7947254f2c4050984678a266668abbacb`.
+
 ## Referencias externas
 
 Tiznara empezó como MiniLlama, un [ejemplo autónomo de Transformer causal](../ejemplos/transformer-minimo/LEEME.txt). El orden de las operaciones sigue llama2.c. Los enlaces siguientes reúnen las referencias del motor y sus modelos de prueba. El [aviso de terceros](AVISOS-DE-TERCEROS.txt) no es una licencia del código propio de Tiznara.

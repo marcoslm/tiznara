@@ -16,6 +16,10 @@ Para la consola `--stories-gguf` basta con `stories260K.gguf`: contiene los peso
 
 Desde la raíz, `python tools/preparar_stories_f16.py` genera `models/stories260K-f16.gguf` a partir del GGUF F32 fijado arriba. Conserva el vocabulario y los vectores de normalización F32; redondea las matrices a F16. `--stories-gguf-f16` abre esta variante y `--test-gguf-f16` coteja sus logits. La [referencia y su regeneración](../docs/RECURSOS.md#referencia-f16) explican cómo separar el redondeo del error del motor.
 
+### Stories260K mixto Q4_0/F32
+
+Compila el codec de [GGML](../docs/RECURSOS.md#referencia-q4_0) y ejecuta `python tools/preparar_stories_q4_0.py <ruta-al-codec>` desde la raíz. Genera `models/stories260K-q4_0.gguf` a partir del GGUF F32 de arriba; conserva el vocabulario, los vectores de norma y las cinco matrices `ffn_down` de 172 columnas. El resto de matrices pasa a Q4_0, cuyos bloques no pueden cruzar la fila. `--stories-gguf-q4_0` abre esta variante.
+
 ## cero-micro-es base (español)
 
 Guarda [model.safetensors](https://huggingface.co/Jhonic/cero-micro-es/resolve/dd4e7664d1e852f5d8c7b592af7437372c95c12d/base/model.safetensors) y [tokenizador.json](https://huggingface.co/Jhonic/cero-micro-es/resolve/dd4e7664d1e852f5d8c7b592af7437372c95c12d/base/tokenizador.json) en `originales-cero/`, junto a esta carpeta, y ejecuta con Python desde la raíz del repositorio:

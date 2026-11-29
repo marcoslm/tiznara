@@ -27,7 +27,11 @@ def half_bytes(data):
     return b''.join(pack('<e', value) for (value,) in iter_unpack('<f', data))
 
 
-def make_gguf(data):
+def encode_f16(data, cols):
+    return 1, half_bytes(data)
+
+
+def make_gguf(data, encode_matrix=encode_f16):
     offset = 24
 
     def read(fmt):
@@ -68,38 +72,41 @@ def make_gguf(data):
     for _ in range(tensors):
         name = string()
         rank = read('I')
-        size = math.prod(read('Q') for _ in range(rank))
+        dims = tuple(read('Q') for _ in range(rank))
         descriptor = offset
         kind, start = read('I'), read('Q')
         if kind != 0:
             raise ValueError(f'No es F32: {name!r}')
-        descriptors.append((descriptor, rank, start, size))
+        descriptors.append((descriptor, dims, start))
 
     base = aligned(offset)
     result = bytearray(data[:base])
-    for descriptor, rank, start, size in descriptors:
+    for descriptor, dims, start in descriptors:
         result.extend(bytes(aligned(len(result)) - len(result)))
-        weights = data[base + start:base + start + 4 * size]
-        # Como MOSTLY_F16 en llama.cpp: matrices F16, vectores de norma F32.
-        pack_into('<IQ', result, descriptor, int(rank == 2), len(result) - base)
-        result.extend(half_bytes(weights) if rank == 2 else weights)
+        weights = data[base + start:base + start + 4 * math.prod(dims)]
+        kind, payload = encode_matrix(weights, dims[0]) if len(dims) == 2 else (0, weights)
+        pack_into('<IQ', result, descriptor, kind, len(result) - base)
+        result.extend(payload)
     return result
 
 
-def rounded_checkpoint(data):
+def round_f16(data, cols):
+    return b''.join(pack('<f', value) for (value,) in iter_unpack('<e', half_bytes(data)))
+
+
+def rounded_checkpoint(data, round_matrix=round_f16):
     # Leer el layout v0 por separado; llama2.c no leerá ni el GGUF ni el motor twinBASIC.
     w, h, layers, heads, kv_heads, vocab, _ = unpack_from('<7i', data)
     kv = w // heads * kv_heads
     offset = 28
     result = bytearray(data)
-    for matrix, size in [(True, w * vocab), (False, layers * w), (True, layers * w * w),
-                         (True, layers * w * kv), (True, layers * w * kv),
-                         (True, layers * w * w), (False, layers * w),
-                         *[(True, layers * w * h)] * 3]:
+    for cols, size in [(w, w * vocab), (0, layers * w), (w, layers * w * w),
+                       (w, layers * w * kv), (w, layers * w * kv),
+                       (w, layers * w * w), (0, layers * w),
+                       (w, layers * w * h), (h, layers * w * h), (w, layers * w * h)]:
         end = offset + 4 * size
-        if matrix:
-            halves = half_bytes(data[offset:end])
-            result[offset:end] = b''.join(pack('<f', value) for (value,) in iter_unpack('<e', halves))
+        if cols:
+            result[offset:end] = round_matrix(data[offset:end], cols)
         offset = end
     return result  # Norma final y tablas RoPE intactas; salida ligada al embedding.
 

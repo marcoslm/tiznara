@@ -18,11 +18,12 @@ Module ModelSelection
                 LoadVocabulary root & "\models\tok512.bin", candidate.Model.Config.VocabularySize, candidate.Vocab
                 candidate.Title = "Stories260K (inglés)"
                 candidate.ReferencePath = root & "\reference\stories260K-logits.bin"
-            Case "stories-gguf", "stories-gguf-f16"
+            Case "stories-gguf", "stories-gguf-f16", "stories-gguf-q4_0"
                 Dim stem As String = "stories260K", profile As String = "F32"
-                If name = "stories-gguf-f16" Then
-                    stem = stem & "-f16"
-                    profile = "F16"
+                If name <> "stories-gguf" Then
+                    Dim suffix As String = Mid$(name, Len("stories-gguf-") + 1)
+                    stem = stem & "-" & suffix
+                    profile = UCase$(suffix)
                 End If
                 LoadStoriesGguf root & "\models\" & stem & ".gguf", candidate.Model, candidate.Vocab
                 candidate.Title = "Stories260K GGUF " & profile & " (inglés)"
@@ -34,7 +35,7 @@ Module ModelSelection
                 candidate.Title = "cero-micro-es (español)"
                 candidate.ReferencePath = root & "\reference\cero-micro-logits.bin"
             Case Else
-                Err.Raise 5, "OpenModel", "Modelos disponibles: cero, stories, stories-gguf y stories-gguf-f16."
+                Err.Raise 5, "OpenModel", "Modelos disponibles: cero, stories, stories-gguf, stories-gguf-f16 y stories-gguf-q4_0."
         End Select
         active = candidate
     End Sub

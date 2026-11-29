@@ -2,6 +2,8 @@ Module Gguf
 
     Private Const Magic As Long = &H46554747
     Private Const DefaultAlignment As Long = 32
+    Public Const Q4BlockBytes As Long = 18
+    Public Const Q4BlockValues As Long = 32
 
     Private Enum MetadataType
         MetaUInt8 = 0
@@ -246,6 +248,9 @@ ReadFailed:
                     ReadBytes source, VarPtr(model.Data(cursor)), 4 * elements
                 Case 1 ' GGML_TYPE_F16
                     ReadHalfWeights source, model.Data, cursor, elements, name
+                Case 2 ' GGML_TYPE_Q4_0
+                    If rank <> 2 Or cols Mod Q4BlockValues <> 0 Then Err.Raise 5, , "Fila Q4_0 incompatible: " & name
+                    ReadQ4Weights source, model.Data, cursor, elements, name
                 Case Else
                     Err.Raise 5, , "Tipo de peso no admitido: " & name & " (" & kind & ")"
             End Select
@@ -262,16 +267,46 @@ ReadFailed:
         Dim i As Long
         For i = 0 To count - 1
             Dim bits As Long = CLng(halves(i)) And &HFFFF&
-            Dim exponent As Long = (bits And &H7C00&) \ 1024
-            Dim fraction As Long = bits And &H3FF&
-            Dim value As Single
-            Select Case exponent
-                Case 0: value = fraction * (2# ^ -24) ' Incluye cero y subnormales.
-                Case 31: Err.Raise 5, , "Peso F16 no finito: " & name & " (elemento " & i & ")"
-                Case Else: value = (1024 + fraction) * (2# ^ (exponent - 25))
-            End Select
-            If (bits And &H8000&) <> 0 Then value = -value
-            data(cursor + i) = value
+            If (bits And &H7C00&) = &H7C00& Then Err.Raise 5, , "Peso F16 no finito: " & name & " (elemento " & i & ")"
+            data(cursor + i) = FiniteHalf(bits)
+        Next
+    End Sub
+
+    Private Function FiniteHalf(ByVal bits As Long) As Single
+        Dim exponent As Long = (bits And &H7C00&) \ 1024
+        Dim fraction As Long = bits And &H3FF&
+        Dim value As Single
+        If exponent = 0 Then
+            value = fraction * (2# ^ -24) ' Incluye cero y subnormales.
+        Else
+            value = (1024 + fraction) * (2# ^ (exponent - 25))
+        End If
+        If (bits And &H8000&) <> 0 Then value = -value
+        FiniteHalf = value
+    End Function
+
+    Private Sub ReadQ4Weights(ByRef source As GgufFile, ByRef data() As Single, ByVal cursor As Long, ByVal count As Long, ByVal name As String)
+        Dim blocks As Long = count \ Q4BlockValues
+        Dim packed() As Byte
+        ReDim packed(0 To blocks * Q4BlockBytes - 1)
+        ReadBytes source, VarPtr(packed(0)), blocks * Q4BlockBytes
+        Dim block As Long
+        For block = 0 To blocks - 1
+            DecodeQ4Block packed, block * Q4BlockBytes, data, cursor + block * Q4BlockValues, name
+        Next
+    End Sub
+
+    Public Sub DecodeQ4Block(ByRef packed() As Byte, ByVal start As Long, ByRef data() As Single, ByVal cursor As Long, ByVal name As String)
+        Dim bits As Long = CLng(packed(start)) + CLng(packed(start + 1)) * 256
+        If (bits And &H7C00&) = &H7C00& Then Err.Raise 5, , "Escala Q4_0 no finita: " & name
+        Dim scale As Single = FiniteHalf(bits)
+        ' Como dequantize_row_q4_0 en GGML: nibbles bajos en la primera mitad,
+        ' altos en la segunda. No son dos pesos contiguos de la salida.
+        Dim i As Long
+        For i = 0 To Q4BlockValues \ 2 - 1
+            Dim octet As Long = packed(start + 2 + i)
+            data(cursor + i) = ((octet And &HF&) - 8) * scale
+            data(cursor + i + Q4BlockValues \ 2) = (octet \ 16 - 8) * scale
         Next
     End Sub
 

@@ -42,6 +42,10 @@ Para probar pesos F16, ejecuta python .\tools\preparar_stories_f16.py.
 Después, --stories-gguf-f16 (o /modelo stories-gguf-f16) abre esa variante y
 --test-gguf-f16 compara sus logits con la referencia C de pesos redondeados.
 
+Para Q4_0, prepara el GGUF según models/README.md. --stories-gguf-q4_0
+(o /modelo stories-gguf-q4_0) abre la consola, --test-gguf-q4_0 coteja
+los logits y --test-q4-blocks verifica cuatro bloques frente a GGML.
+
 Para verificar logits, inspector y paridad de generación en consola, ejecuta
 .\tools\verificar.ps1 desde la raíz.
 

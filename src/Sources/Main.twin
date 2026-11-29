@@ -9,8 +9,16 @@ Module MainModule
             TestStoriesGguf vbNullString, True
             Exit Sub
         End If
+        If args = "--test-q4-blocks" Then
+            TestQ4Blocks
+            Exit Sub
+        End If
+        If args = "--test-gguf-q4_0" Or Left$(args, 17) = "--test-gguf-q4_0 " Then
+            TestStoriesGguf Trim$(Mid$(rawArgs, 18)), False, "Q4_0"
+            Exit Sub
+        End If
         If args = "--test-gguf-f16" Or Left$(args, 16) = "--test-gguf-f16 " Then
-            TestStoriesGguf Trim$(Mid$(rawArgs, 17)), False, True
+            TestStoriesGguf Trim$(Mid$(rawArgs, 17)), False, "F16"
             Exit Sub
         End If
         If args = "--test-gguf" Or Left$(args, 12) = "--test-gguf " Then
@@ -23,7 +31,7 @@ Module MainModule
         End If
         Dim name As String = "stories"
         If args = "--cero" Or args = "--test-cero" Then name = "cero"
-        If args = "--stories-gguf" Or args = "--stories-gguf-f16" Then name = Mid$(args, 3)
+        If args = "--stories-gguf" Or args = "--stories-gguf-f16" Or args = "--stories-gguf-q4_0" Then name = Mid$(args, 3)
         Dim active As ModelSession
         OpenModel name, active
         DescribeModel active
@@ -34,14 +42,11 @@ Module MainModule
         End If
     End Sub
 
-    Private Sub TestStoriesGguf(ByVal path As String, Optional ByVal compareVocab As Boolean = False, Optional ByVal f16 As Boolean = False)
+    Private Sub TestStoriesGguf(ByVal path As String, Optional ByVal compareVocab As Boolean = False, Optional ByVal profile As String = "F32")
         On Error GoTo TestFailed
         Dim root As String = App.Path
-        Dim stem As String = "stories260K", profile As String = "F32"
-        If f16 Then
-            stem = stem & "-f16"
-            profile = "F16"
-        End If
+        Dim stem As String = "stories260K"
+        If profile <> "F32" Then stem = stem & "-" & LCase$(profile)
         Dim reference As String = "\reference\" & stem & "-logits.bin"
         Dim marker As String = reference
         If compareVocab Then marker = "\models\tok512.bin"
@@ -66,6 +71,36 @@ Module MainModule
         Exit Sub
 TestFailed:
         PrintLine "Error en prueba GGUF | " & Err.Description
+        If Not App.IsInIDE Then ExitProcess 1
+    End Sub
+
+    Private Sub TestQ4Blocks()
+        Const blocks As Long = 4
+        Dim fileNumber As Long = FreeFile(), fileOpen As Boolean
+        On Error GoTo TestFailed
+        Dim path As String = App.Path & "\reference\q4_0-blocks.bin"
+        If Len(Dir$(path)) = 0 Then path = App.Path & "\..\reference\q4_0-blocks.bin"
+        Open path For Binary Access Read Lock Write As #fileNumber
+        fileOpen = True
+        If LOF(fileNumber) <> blocks * (Q4BlockBytes + 4 * Q4BlockValues) Then Err.Raise 5, , "Tamaño de referencia Q4_0 incorrecto"
+        Dim packed() As Byte, actual() As Single, expected() As Single
+        ReDim packed(0 To Q4BlockBytes - 1), actual(0 To Q4BlockValues - 1), expected(0 To Q4BlockValues - 1)
+        Dim block As Long, i As Long
+        For block = 0 To blocks - 1
+            Get #fileNumber, , packed
+            Get #fileNumber, , expected
+            DecodeQ4Block packed, 0, actual, 0, "bloque de prueba"
+            For i = 0 To Q4BlockValues - 1
+                If actual(i) <> expected(i) Then Err.Raise 5, , "Diferencia frente a GGML en bloque " & block & ", peso " & i
+            Next
+        Next
+        Close #fileNumber
+        PrintLine "OK | Q4_0 | 128 pesos exactos frente a GGML"
+        Exit Sub
+TestFailed:
+        Dim description As String = Err.Description
+        If fileOpen Then Close #fileNumber
+        PrintLine "Error en bloques Q4_0 | " & description
         If Not App.IsInIDE Then ExitProcess 1
     End Sub
 
