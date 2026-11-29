@@ -7,6 +7,7 @@ Motor de inferencia de Transformers en twinBASIC. Haz cambios pequeños y compro
 - Para retomar el motor, consulta **Estado y siguiente hito** en [DESARROLLO.md](DESARROLLO.md). Actualízalo cuando cambien los resultados o la decisión pendiente.
 - Edita `src/Sources/` y `src/Settings`. Sigue la [guía de compilación](docs/COMPILAR.md) y verifica el EXE nuevo antes de reemplazar los artefactos locales. Conserva las referencias externas al depurar diferencias.
 - Consulta según la tarea el [uso de la consola](LEEME.txt), las [referencias técnicas](docs/RECURSOS.md) o la [guía de modelos](models/README.md).
+- Si no hay un Windows con twinBASIC, deja las fuentes listas y anota la compilación y las pruebas pendientes. Un EXE anterior sirve como línea base.
 
 ## Compilar desde DSH en Windows
 

@@ -1,6 +1,6 @@
 # Compilar en Windows
 
-Necesitas twinBASIC y los [modelos de prueba](../models/README.md). El proyecto principal y el ejecutable se generan localmente; no están en Git.
+Necesitas twinBASIC, con `twinBASIC.exe` y `bin\twinBASIC_win32.exe`, y los [modelos de prueba](../models/README.md). El proyecto principal y el ejecutable se generan localmente; no están en Git.
 
 ## Desde twinBASIC
 
