@@ -9,6 +9,10 @@ Module MainModule
             TestStoriesGguf vbNullString, True
             Exit Sub
         End If
+        If args = "--test-gguf-f16" Or Left$(args, 16) = "--test-gguf-f16 " Then
+            TestStoriesGguf Trim$(Mid$(rawArgs, 17)), False, True
+            Exit Sub
+        End If
         If args = "--test-gguf" Or Left$(args, 12) = "--test-gguf " Then
             TestStoriesGguf Trim$(Mid$(rawArgs, 12))
             Exit Sub
@@ -19,7 +23,7 @@ Module MainModule
         End If
         Dim name As String = "stories"
         If args = "--cero" Or args = "--test-cero" Then name = "cero"
-        If args = "--stories-gguf" Then name = "stories-gguf"
+        If args = "--stories-gguf" Or args = "--stories-gguf-f16" Then name = Mid$(args, 3)
         Dim active As ModelSession
         OpenModel name, active
         DescribeModel active
@@ -30,13 +34,19 @@ Module MainModule
         End If
     End Sub
 
-    Private Sub TestStoriesGguf(ByVal path As String, Optional ByVal compareVocab As Boolean = False)
+    Private Sub TestStoriesGguf(ByVal path As String, Optional ByVal compareVocab As Boolean = False, Optional ByVal f16 As Boolean = False)
         On Error GoTo TestFailed
         Dim root As String = App.Path
-        Dim marker As String = "\reference\stories260K-logits.bin"
+        Dim stem As String = "stories260K", profile As String = "F32"
+        If f16 Then
+            stem = stem & "-f16"
+            profile = "F16"
+        End If
+        Dim reference As String = "\reference\" & stem & "-logits.bin"
+        Dim marker As String = reference
         If compareVocab Then marker = "\models\tok512.bin"
         If Len(Dir$(root & marker)) = 0 Then root = root & "\.."
-        If Len(path) = 0 Then path = root & "\models\stories260K.gguf"
+        If Len(path) = 0 Then path = root & "\models\" & stem & ".gguf"
         If Len(path) >= 2 And Left$(path, 1) = """" And Right$(path, 1) = """" Then path = Mid$(path, 2, Len(path) - 2)
         Dim model As LlamaModel
         Dim vocab As Vocabulary
@@ -51,8 +61,8 @@ Module MainModule
             PrintLine "OK | 512 piezas y puntuaciones | vocabulario GGUF frente a v0"
             Exit Sub
         End If
-        PrintLine "Stories260K GGUF F32 | contexto " & model.Config.ContextLength
-        VerifyLogits model, root & "\reference\stories260K-logits.bin"
+        PrintLine "Stories260K GGUF " & profile & " | contexto " & model.Config.ContextLength
+        VerifyLogits model, root & reference
         Exit Sub
 TestFailed:
         PrintLine "Error en prueba GGUF | " & Err.Description

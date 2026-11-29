@@ -12,6 +12,10 @@ Git no incluye los pesos ni los vocabularios. Después de clonar el repositorio,
 
 Para la consola `--stories-gguf` basta con `stories260K.gguf`: contiene los pesos y el vocabulario. La consola v0 usa `stories260K.bin` y `tok512.bin`. Conserva los tres para las pruebas de paridad. Las huellas SHA-256 están en [Recursos](../docs/RECURSOS.md#integridad).
 
+### Stories260K mixto F16/F32
+
+Desde la raíz, `python tools/preparar_stories_f16.py` genera `models/stories260K-f16.gguf` a partir del GGUF F32 fijado arriba. Conserva el vocabulario y los vectores de normalización F32; redondea las matrices a F16. `--stories-gguf-f16` abre esta variante y `--test-gguf-f16` coteja sus logits. La [referencia y su regeneración](../docs/RECURSOS.md#referencia-f16) explican cómo separar el redondeo del error del motor.
+
 ## cero-micro-es base (español)
 
 Guarda [model.safetensors](https://huggingface.co/Jhonic/cero-micro-es/resolve/dd4e7664d1e852f5d8c7b592af7437372c95c12d/base/model.safetensors) y [tokenizador.json](https://huggingface.co/Jhonic/cero-micro-es/resolve/dd4e7664d1e852f5d8c7b592af7437372c95c12d/base/tokenizador.json) en `originales-cero/`, junto a esta carpeta, y ejecuta con Python desde la raíz del repositorio:

@@ -38,6 +38,10 @@ necesitar el checkpoint v0 ni el tokenizador. Puedes pasar una ruta:
 
   .\Build\Tiznara_win64.exe --test-gguf models\stories260K.gguf
 
+Para probar pesos F16, ejecuta python .\tools\preparar_stories_f16.py.
+Después, --stories-gguf-f16 (o /modelo stories-gguf-f16) abre esa variante y
+--test-gguf-f16 compara sus logits con la referencia C de pesos redondeados.
+
 Para verificar logits, inspector y paridad de generación en consola, ejecuta
 .\tools\verificar.ps1 desde la raíz.
 

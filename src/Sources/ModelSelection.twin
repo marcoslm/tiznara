@@ -13,16 +13,20 @@ Module ModelSelection
         Dim candidate As ModelSession
         Dim root As String = ProjectDirectory()
         Select Case name
-            Case "stories", "stories-gguf"
-                If name = "stories-gguf" Then
-                    LoadStoriesGguf root & "\models\stories260K.gguf", candidate.Model, candidate.Vocab
-                    candidate.Title = "Stories260K GGUF F32 (inglés)"
-                Else
-                    LoadCheckpoint root & "\models\stories260K.bin", candidate.Model
-                    LoadVocabulary root & "\models\tok512.bin", candidate.Model.Config.VocabularySize, candidate.Vocab
-                    candidate.Title = "Stories260K (inglés)"
-                End If
+            Case "stories"
+                LoadCheckpoint root & "\models\stories260K.bin", candidate.Model
+                LoadVocabulary root & "\models\tok512.bin", candidate.Model.Config.VocabularySize, candidate.Vocab
+                candidate.Title = "Stories260K (inglés)"
                 candidate.ReferencePath = root & "\reference\stories260K-logits.bin"
+            Case "stories-gguf", "stories-gguf-f16"
+                Dim stem As String = "stories260K", profile As String = "F32"
+                If name = "stories-gguf-f16" Then
+                    stem = stem & "-f16"
+                    profile = "F16"
+                End If
+                LoadStoriesGguf root & "\models\" & stem & ".gguf", candidate.Model, candidate.Vocab
+                candidate.Title = "Stories260K GGUF " & profile & " (inglés)"
+                candidate.ReferencePath = root & "\reference\" & stem & "-logits.bin"
             Case "cero"
                 LoadCheckpoint root & "\models\cero-micro-es.bin", candidate.Model
                 candidate.Model.Config.NormEpsilon = 0.000001!
@@ -30,7 +34,7 @@ Module ModelSelection
                 candidate.Title = "cero-micro-es (español)"
                 candidate.ReferencePath = root & "\reference\cero-micro-logits.bin"
             Case Else
-                Err.Raise 5, "OpenModel", "Modelos disponibles: cero, stories y stories-gguf."
+                Err.Raise 5, "OpenModel", "Modelos disponibles: cero, stories, stories-gguf y stories-gguf-f16."
         End Select
         active = candidate
     End Sub

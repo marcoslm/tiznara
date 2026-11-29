@@ -235,15 +235,45 @@ ReadFailed:
             Next
             If i = info.TensorCount Then Err.Raise 5, , "Falta tensor: " & name
             With info.Tensors(i)
-                If .TypeCode <> 0 Or .Rank <> rank Or .Dimensions(0) <> cols Or .Dimensions(1) <> rows Then Err.Raise 5, , "Tipo o forma incompatible: " & name
+                If .Rank <> rank Or .Dimensions(0) <> cols Or .Dimensions(1) <> rows Then Err.Raise 5, , "Forma incompatible: " & name
                 Dim start As LongLong = .FileOffset
+                Dim kind As Long = .TypeCode
             End With
             If SetFilePointerEx(source.Handle, start, source.Position, 0) = 0 Then Err.Raise 5, , "No se pudo buscar: " & name
             If elements > UBound(model.Data) + 1 - cursor Then Err.Raise 5, , "Grupo fuera de memoria: " & name
-            ReadBytes source, VarPtr(model.Data(cursor)), 4 * elements
+            Select Case kind
+                Case 0 ' GGML_TYPE_F32
+                    ReadBytes source, VarPtr(model.Data(cursor)), 4 * elements
+                Case 1 ' GGML_TYPE_F16
+                    ReadHalfWeights source, model.Data, cursor, elements, name
+                Case Else
+                    Err.Raise 5, , "Tipo de peso no admitido: " & name & " (" & kind & ")"
+            End Select
             cursor = cursor + elements
         Next
     End Function
+
+    Private Sub ReadHalfWeights(ByRef source As GgufFile, ByRef data() As Single, ByVal cursor As Long, ByVal count As Long, ByVal name As String)
+        Dim halves() As Integer
+        ReDim halves(0 To count - 1)
+        ReadBytes source, VarPtr(halves(0)), 2 * count
+        ' binary16 little-endian: signo, 5 bits de exponente y 10 de fracción.
+        ' GGML ensancha F16 a F32; aquí lo hacemos al cargar y Forward no cambia.
+        Dim i As Long
+        For i = 0 To count - 1
+            Dim bits As Long = CLng(halves(i)) And &HFFFF&
+            Dim exponent As Long = (bits And &H7C00&) \ 1024
+            Dim fraction As Long = bits And &H3FF&
+            Dim value As Single
+            Select Case exponent
+                Case 0: value = fraction * (2# ^ -24) ' Incluye cero y subnormales.
+                Case 31: Err.Raise 5, , "Peso F16 no finito: " & name & " (elemento " & i & ")"
+                Case Else: value = (1024 + fraction) * (2# ^ (exponent - 25))
+            End Select
+            If (bits And &H8000&) <> 0 Then value = -value
+            data(cursor + i) = value
+        Next
+    End Sub
 
     Private Sub ReadMetadata(ByRef source As GgufFile, ByRef entry As GgufMetadata, ByRef alignment As LongLong)
         entry.Key = ReadString(source, 65535)
