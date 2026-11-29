@@ -1,0 +1,313 @@
+Module Gguf
+
+    Private Const Magic As Long = &H46554747
+    Private Const DefaultAlignment As Long = 32
+
+    Private Enum MetadataType
+        MetaUInt8 = 0
+        MetaInt8 = 1
+        MetaUInt16 = 2
+        MetaInt16 = 3
+        MetaUInt32 = 4
+        MetaInt32 = 5
+        MetaFloat32 = 6
+        MetaBool = 7
+        MetaString = 8
+        MetaArray = 9
+        MetaUInt64 = 10
+        MetaInt64 = 11
+        MetaFloat64 = 12
+    End Enum
+
+    Public Type GgufMetadata
+        Key As String
+        TypeCode As Long
+        ValueText As String
+    End Type
+
+    Public Type GgufTensor
+        Name As String
+        Rank As Long
+        Dimensions(0 To 3) As LongLong
+        TypeCode As Long
+        RelativeOffset As LongLong
+        FileOffset As LongLong
+    End Type
+
+    Public Type GgufInfo
+        Version As Long
+        Alignment As LongLong
+        DataOffset As LongLong
+        MetadataCount As Long
+        TensorCount As Long
+        Metadata() As GgufMetadata
+        Tensors() As GgufTensor
+    End Type
+
+    Private Type GgufFile
+        Handle As LongPtr
+        Size As LongLong
+        Position As LongLong
+    End Type
+
+    ' Estas llamadas mantienen las posiciones en 64 bits, también en win32.
+    Private Declare PtrSafe Function CreateFileW Lib "kernel32" (ByVal fileName As LongPtr, ByVal access As Long, ByVal shareMode As Long, ByVal security As LongPtr, ByVal creation As Long, ByVal flags As Long, ByVal templateFile As LongPtr) As LongPtr
+    Private Declare PtrSafe Function GetFileSizeEx Lib "kernel32" (ByVal handle As LongPtr, ByRef size As LongLong) As Long
+    Private Declare PtrSafe Function ReadFileBytes Lib "kernel32" Alias "ReadFile" (ByVal handle As LongPtr, ByVal target As LongPtr, ByVal count As Long, ByRef used As Long, ByVal overlapped As LongPtr) As Long
+    Private Declare PtrSafe Function SetFilePointerEx Lib "kernel32" (ByVal handle As LongPtr, ByVal distance As LongLong, ByRef newPosition As LongLong, ByVal origin As Long) As Long
+    Private Declare PtrSafe Function CloseHandle Lib "kernel32" (ByVal handle As LongPtr) As Long
+
+    Public Sub ReadGguf(ByVal path As String, ByRef info As GgufInfo)
+        Dim source As GgufFile
+        Dim parsed As GgufInfo
+        On Error GoTo ReadFailed
+        ' GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL.
+        source.Handle = CreateFileW(StrPtr(path), &H80000000, 1, 0, 3, &H80, 0)
+        If source.Handle = -1 Then Err.Raise 5, "ReadGguf", "No se pudo abrir el archivo"
+        If GetFileSizeEx(source.Handle, source.Size) = 0 Then Err.Raise 5, "ReadGguf", "No se pudo obtener el tamaño"
+
+        Dim signature As Long = ReadLong(source)
+        If signature <> Magic And signature <> &H47475546 Then Err.Raise 5, "ReadGguf", "Firma GGUF inválida"
+        parsed.Version = ReadLong(source)
+        If signature <> Magic Or parsed.Version = &H3000000 Then Err.Raise 5, "ReadGguf", "GGUF big-endian no admitido"
+        If parsed.Version <> 2 And parsed.Version <> 3 Then Err.Raise 5, "ReadGguf", "Versión GGUF no admitida: " & UInt32(parsed.Version)
+
+        Dim tensorCount As LongLong = ReadSize(source)
+        Dim metadataCount As LongLong = ReadSize(source)
+        ' Cada descriptor necesita al menos 24 bytes y cada metadato al menos 13.
+        Dim remaining As LongLong = source.Size - source.Position
+        If tensorCount > &H7FFFFFFF Or tensorCount > remaining \ 24 Then Err.Raise 5, "ReadGguf", "Cantidad de tensores inválida"
+        remaining = remaining - tensorCount * 24
+        If metadataCount > &H7FFFFFFF Or metadataCount > remaining \ 13 Then Err.Raise 5, "ReadGguf", "Cantidad de metadatos inválida"
+        parsed.TensorCount = CLng(tensorCount)
+        parsed.MetadataCount = CLng(metadataCount)
+        parsed.Alignment = DefaultAlignment
+
+        If metadataCount > 0 Then ReDim parsed.Metadata(0 To parsed.MetadataCount - 1)
+        Dim index As Long
+        For index = 0 To parsed.MetadataCount - 1
+            ReadMetadata source, parsed.Metadata(index), parsed.Alignment
+        Next
+
+        If tensorCount > 0 Then ReDim parsed.Tensors(0 To parsed.TensorCount - 1)
+        For index = 0 To parsed.TensorCount - 1
+            ReadTensor source, parsed.Tensors(index)
+        Next
+
+        ' Los offsets de los tensores empiezan después de este relleno, en bytes.
+        parsed.DataOffset = source.Position
+        If tensorCount > 0 Then
+            Dim padding As LongLong = (parsed.Alignment - (source.Position Mod parsed.Alignment)) Mod parsed.Alignment
+            RequireBytes source, padding
+            parsed.DataOffset = source.Position + padding
+        End If
+        For index = 0 To parsed.TensorCount - 1
+            Dim relative As LongLong = parsed.Tensors(index).RelativeOffset
+            If relative Mod parsed.Alignment <> 0 Then Err.Raise 5, "ReadGguf", "Desplazamiento sin alinear: " & parsed.Tensors(index).Name
+            If relative > source.Size - parsed.DataOffset Then Err.Raise 5, "ReadGguf", "Tensor fuera del archivo: " & parsed.Tensors(index).Name
+            parsed.Tensors(index).FileOffset = parsed.DataOffset + relative
+        Next
+
+        info = parsed
+        CloseHandle source.Handle
+        Exit Sub
+
+ReadFailed:
+        Dim description As String = Err.Description
+        If source.Handle <> 0 And source.Handle <> -1 Then CloseHandle source.Handle
+        Err.Raise 5, "ReadGguf", path & " | byte " & source.Position & " | " & description
+    End Sub
+
+    Private Sub ReadMetadata(ByRef source As GgufFile, ByRef entry As GgufMetadata, ByRef alignment As LongLong)
+        entry.Key = ReadString(source, 65535)
+        entry.TypeCode = ReadLong(source)
+        If entry.Key = "general.alignment" Then
+            If entry.TypeCode <> MetaUInt32 Then Err.Raise 5, "ReadGguf", "general.alignment debe ser UINT32"
+            alignment = UInt32(ReadLong(source))
+            If alignment = 0 Or alignment Mod 8 <> 0 Then Err.Raise 5, "ReadGguf", "Alineación inválida"
+            entry.ValueText = CStr(alignment)
+        Else
+            entry.ValueText = ReadMetadataValue(source, entry.TypeCode)
+        End If
+    End Sub
+
+    Private Sub ReadTensor(ByRef source As GgufFile, ByRef tensor As GgufTensor)
+        tensor.Name = ReadString(source, 64)
+        tensor.Rank = ReadLong(source)
+        If tensor.Rank < 0 Or tensor.Rank > 4 Then Err.Raise 5, "ReadGguf", "Número de dimensiones inválido: " & tensor.Name
+        Dim dimension As Long
+        For dimension = 0 To tensor.Rank - 1
+            tensor.Dimensions(dimension) = ReadSize(source)
+        Next
+        tensor.TypeCode = ReadLong(source)
+        tensor.RelativeOffset = ReadSize(source)
+    End Sub
+
+    Private Function ReadMetadataValue(ByRef source As GgufFile, ByVal typeCode As Long) As String
+        Dim octet As Byte
+        Dim shortValue As Integer
+        Dim singleValue As Single
+        Dim doubleValue As Double
+        Dim wide As LongLong
+        Select Case typeCode
+            Case MetaUInt8, MetaInt8, MetaBool
+                ReadBytes source, VarPtr(octet), 1
+                If typeCode = MetaBool Then
+                    If octet > 1 Then Err.Raise 5, "ReadGguf", "Valor BOOL inválido"
+                    ReadMetadataValue = CStr(octet <> 0)
+                ElseIf typeCode = MetaInt8 And octet >= 128 Then
+                    ReadMetadataValue = CStr(CLng(octet) - 256)
+                Else
+                    ReadMetadataValue = CStr(octet)
+                End If
+            Case MetaUInt16, MetaInt16
+                ReadBytes source, VarPtr(shortValue), 2
+                If typeCode = MetaUInt16 Then
+                    ReadMetadataValue = CStr(CLng(shortValue) And &HFFFF&)
+                Else
+                    ReadMetadataValue = CStr(shortValue)
+                End If
+            Case MetaUInt32
+                ReadMetadataValue = CStr(UInt32(ReadLong(source)))
+            Case MetaInt32
+                ReadMetadataValue = CStr(ReadLong(source))
+            Case MetaFloat32
+                ReadBytes source, VarPtr(singleValue), 4
+                ReadMetadataValue = CStr(singleValue)
+            Case MetaFloat64
+                ReadBytes source, VarPtr(doubleValue), 8
+                ReadMetadataValue = CStr(doubleValue)
+            Case MetaUInt64, MetaInt64
+                ReadBytes source, VarPtr(wide), 8
+                If typeCode = MetaUInt64 And wide < 0 Then
+                    ReadMetadataValue = CStr(CDec(wide) + CDec("18446744073709551616"))
+                Else
+                    ReadMetadataValue = CStr(wide)
+                End If
+            Case MetaString
+                ReadMetadataValue = ReadString(source, &H7FFFFFFF)
+            Case MetaArray
+                Dim elementType As Long = ReadLong(source)
+                Dim count As LongLong = ReadSize(source)
+                SkipArray source, elementType, count
+                ReadMetadataValue = MetadataTypeName(elementType) & "[" & count & "]"
+            Case Else
+                Err.Raise 5, "ReadGguf", "Tipo de metadato desconocido: " & UInt32(typeCode)
+        End Select
+    End Function
+
+    Private Sub SkipArray(ByRef source As GgufFile, ByVal elementType As Long, ByVal count As LongLong)
+        Dim itemSize As Long
+        Select Case elementType
+            Case MetaUInt8, MetaInt8, MetaBool
+                itemSize = 1
+            Case MetaUInt16, MetaInt16
+                itemSize = 2
+            Case MetaUInt32, MetaInt32, MetaFloat32
+                itemSize = 4
+            Case MetaUInt64, MetaInt64, MetaFloat64
+                itemSize = 8
+            Case MetaString
+                ' Cada cadena tiene 8 bytes de longitud, aunque esté vacía.
+                If count > (source.Size - source.Position) \ 8 Then Err.Raise 5, "ReadGguf", "Array de cadenas incompleto"
+                Dim index As LongLong
+                For index = 1 To count
+                    Dim length As LongLong = ReadSize(source)
+                    SkipBytes source, length
+                Next
+                Exit Sub
+            Case Else
+                Err.Raise 5, "ReadGguf", "Tipo de elemento de array no admitido: " & UInt32(elementType)
+        End Select
+        If count > (source.Size - source.Position) \ itemSize Then Err.Raise 5, "ReadGguf", "Array incompleto"
+        SkipBytes source, count * itemSize
+    End Sub
+
+    Private Function ReadString(ByRef source As GgufFile, ByVal maxBytes As Long) As String
+        Dim length As LongLong = ReadSize(source)
+        If length > maxBytes Then Err.Raise 5, "ReadGguf", "Longitud de cadena inválida"
+        If length = 0 Then Exit Function
+        RequireBytes source, length
+        Dim bytes() As Byte
+        ReDim bytes(0 To CLng(length) - 1)
+        ReadBytes source, VarPtr(bytes(0)), CLng(length)
+        ReadString = TextFromUtf8(ByteString(bytes))
+    End Function
+
+    Private Function ReadLong(ByRef source As GgufFile) As Long
+        Dim value As Long
+        ReadBytes source, VarPtr(value), 4
+        ReadLong = value
+    End Function
+
+    Private Function ReadSize(ByRef source As GgufFile) As LongLong
+        Dim value As LongLong
+        ReadBytes source, VarPtr(value), 8
+        If value < 0 Then Err.Raise 5, "ReadGguf", "Tamaño o desplazamiento fuera del rango LongLong"
+        ReadSize = value
+    End Function
+
+    Private Function UInt32(ByVal value As Long) As LongLong
+        UInt32 = CLngLng(value) And &HFFFFFFFF^
+    End Function
+
+    Private Sub RequireBytes(ByRef source As GgufFile, ByVal count As LongLong)
+        If count > source.Size - source.Position Then Err.Raise 5, "ReadGguf", "Archivo truncado"
+    End Sub
+
+    Private Sub ReadBytes(ByRef source As GgufFile, ByVal target As LongPtr, ByVal count As Long)
+        RequireBytes source, count
+        Dim used As Long
+        If ReadFileBytes(source.Handle, target, count, used, 0) = 0 Or used <> count Then Err.Raise 5, "ReadGguf", "Lectura incompleta"
+        source.Position = source.Position + used
+    End Sub
+
+    Private Sub SkipBytes(ByRef source As GgufFile, ByVal count As LongLong)
+        If count = 0 Then Exit Sub
+        RequireBytes source, count
+        Dim newPosition As LongLong
+        If SetFilePointerEx(source.Handle, count, newPosition, 1) = 0 Then Err.Raise 5, "ReadGguf", "No se pudo avanzar en el archivo"
+        source.Position = newPosition
+    End Sub
+
+    Private Function MetadataTypeName(ByVal typeCode As Long) As String
+        Dim names() As String = Split("UINT8 INT8 UINT16 INT16 UINT32 INT32 FLOAT32 BOOL STRING ARRAY UINT64 INT64 FLOAT64")
+        MetadataTypeName = names(typeCode)
+    End Function
+
+    Private Function TensorTypeName(ByVal typeCode As Long) As String
+        ' Índices de enum ggml_type (llama.cpp, ggml/include/ggml.h).
+        Dim names() As String = Split("F32 F16 Q4_0 Q4_1 - - Q5_0 Q5_1 Q8_0 Q8_1 Q2_K Q3_K Q4_K Q5_K Q6_K Q8_K " & _
+                                     "IQ2_XXS IQ2_XS IQ3_XXS IQ1_S IQ4_NL IQ3_S IQ2_S IQ4_XS I8 I16 I32 I64 F64 IQ1_M BF16 " & _
+                                     "- - - TQ1_0 TQ2_0 - - - MXFP4 NVFP4 Q1_0 Q2_0 F8_E4M3")
+        TensorTypeName = "desconocido"
+        If typeCode < 0 Or typeCode > UBound(names) Then Exit Function
+        If names(typeCode) <> "-" Then TensorTypeName = names(typeCode)
+    End Function
+
+    Public Sub ListGguf(ByRef info As GgufInfo)
+        PrintLine "GGUF v" & info.Version & " | " & info.MetadataCount & " metadatos | " & info.TensorCount & _
+                  " tensores | alineación " & info.Alignment & " | datos en byte " & info.DataOffset
+        Dim index As Long
+        For index = 0 To info.MetadataCount - 1
+            Dim value As String = Replace$(info.Metadata(index).ValueText, vbCr, "\r")
+            value = Replace$(value, vbLf, "\n")
+            value = Replace$(value, vbNullChar, "\0")
+            PrintLine info.Metadata(index).Key & " | " & MetadataTypeName(info.Metadata(index).TypeCode) & " | " & value
+        Next
+
+        PrintLine "Tensor | dimensiones GGML | tipo (código) | byte relativo | byte absoluto"
+        For index = 0 To info.TensorCount - 1
+            Dim shape As String = vbNullString
+            Dim dimension As Long
+            For dimension = 0 To info.Tensors(index).Rank - 1
+                If dimension > 0 Then shape = shape & " x "
+                shape = shape & info.Tensors(index).Dimensions(dimension)
+            Next
+            Dim typeCode As Long = info.Tensors(index).TypeCode
+            PrintLine info.Tensors(index).Name & " | [" & shape & "] | " & TensorTypeName(typeCode) & " (" & UInt32(typeCode) & _
+                      ") | " & info.Tensors(index).RelativeOffset & " | " & info.Tensors(index).FileOffset
+        Next
+    End Sub
+
+End Module

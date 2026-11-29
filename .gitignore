@@ -1,0 +1,30 @@
+# Salidas de compilación y proyecto generado al importar src
+[Bb]uild/
+/Tiznara.twinproj
+*.exe
+*.dll
+*.obj
+*.pdb
+
+# Pesos, vocabularios y descargas locales; versionar solo la guía
+/models/*
+!/models/README.md
+/originales-cero/
+
+# Carpetas temporales, registros y cachés
+/Tiznara-*/
+[Tt]emp/
+[Tt]mp/
+.tmp/
+/WebView2/
+*.tmp
+*.log
+__pycache__/
+*.py[cod]
+.venv/
+
+# Preferencias locales de editor y archivos del explorador
+/.vscode/
+Thumbs.db
+Desktop.ini
+.DS_Store

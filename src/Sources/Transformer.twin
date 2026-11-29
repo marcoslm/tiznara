@@ -1,0 +1,188 @@
+Module Transformer
+
+    Public Type SequenceState
+        Position As Long
+        Capacity As Long
+        Keys() As Single
+        Values() As Single
+    End Type
+
+    Public Sub InitSequence(ByRef config As LlamaConfig, ByVal capacity As Long, ByRef state As SequenceState)
+        If capacity < 1 Or capacity > config.ContextLength Then Err.Raise 5, "InitSequence", "Longitud de contexto inválida"
+        Dim cacheSize As Double = CDbl(config.LayerCount) * capacity * config.KeyWidth
+        If cacheSize <= 0 Or cacheSize > &H1FFFFFFF Then Err.Raise 5, "InitSequence", "Tamaño de caché KV inválido"
+        ReDim state.Keys(0 To CLng(cacheSize) - 1)
+        ReDim state.Values(0 To CLng(cacheSize) - 1)
+        state.Capacity = capacity
+        state.Position = 0
+    End Sub
+
+    ' Consume un token y devuelve los logits para el siguiente.
+    Public Sub Forward(ByRef model As LlamaModel, ByRef state As SequenceState, ByVal tokenId As Long, ByRef logits() As Single)
+        Dim config As LlamaConfig
+        config = model.Config
+        If tokenId < 0 Or tokenId >= config.VocabularySize Then Err.Raise 5, "Forward", "Token fuera del vocabulario"
+        If state.Position >= state.Capacity Then Err.Raise 5, "Forward", "Contexto lleno"
+
+        Dim width As Long = config.Width
+        Dim hidden As Long = config.HiddenWidth
+        Dim keyWidth As Long = config.KeyWidth
+        Dim x() As Single
+        Dim normalized() As Single
+        Dim query() As Single
+        Dim key() As Single
+        Dim value() As Single
+        Dim attended() As Single
+        Dim projected() As Single
+        Dim gate() As Single
+        Dim up() As Single
+        ReDim x(0 To width - 1), normalized(0 To width - 1), query(0 To width - 1)
+        ReDim key(0 To keyWidth - 1), value(0 To keyWidth - 1)
+        ReDim attended(0 To width - 1), projected(0 To width - 1)
+        ReDim gate(0 To hidden - 1), up(0 To hidden - 1)
+        Dim channel As Long
+        Dim layer As Long
+
+        For channel = 0 To width - 1
+            x(channel) = model.Data(model.Embedding + tokenId * width + channel)
+        Next
+
+        For layer = 0 To config.LayerCount - 1
+            ' Las capas tienen la misma forma y cada una toma sus propios pesos.
+            Dim normOffset As Long = layer * width
+            Dim squareOffset As Long = layer * width * width
+            Dim keyOffset As Long = layer * width * keyWidth
+            Dim mlpOffset As Long = layer * width * hidden
+            Dim cacheLayer As Long = layer * state.Capacity * keyWidth
+            Dim cachePosition As Long = cacheLayer + state.Position * keyWidth
+
+            RmsNormalize x, model.Data, model.AttentionNorm + normOffset, config.NormEpsilon, normalized
+            MatVec model.Data, model.Query + squareOffset, normalized, query
+            MatVec model.Data, model.Key + keyOffset, normalized, key
+            MatVec model.Data, model.Value + keyOffset, normalized, value
+            ApplyRoPE query, config.HeadWidth, state.Position
+            ApplyRoPE key, config.HeadWidth, state.Position
+            For channel = 0 To keyWidth - 1
+                state.Keys(cachePosition + channel) = key(channel)
+                state.Values(cachePosition + channel) = value(channel)
+            Next
+            Attention config, state, cacheLayer, query, attended
+            MatVec model.Data, model.AttentionOutput + squareOffset, attended, projected
+            AddResidual x, projected
+
+            RmsNormalize x, model.Data, model.FeedForwardNorm + normOffset, config.NormEpsilon, normalized
+            MatVec model.Data, model.Gate + mlpOffset, normalized, gate
+            MatVec model.Data, model.Up + mlpOffset, normalized, up
+            For channel = 0 To hidden - 1
+                gate(channel) = gate(channel) / (1! + Exp(-gate(channel))) * up(channel)
+            Next
+            MatVec model.Data, model.Down + mlpOffset, gate, projected
+            AddResidual x, projected
+        Next
+
+        RmsNormalize x, model.Data, model.FinalNorm, config.NormEpsilon, normalized
+        ReDim logits(0 To config.VocabularySize - 1)
+        MatVec model.Data, model.Classifier, normalized, logits
+        state.Position = state.Position + 1
+    End Sub
+
+    Private Sub MatVec(ByRef weights() As Single, ByVal offset As Long, ByRef inputVector() As Single, ByRef result() As Single)
+        Dim columns As Long = UBound(inputVector) + 1
+        Dim row As Long
+        Dim column As Long
+        For row = 0 To UBound(result)
+            Dim total As Single = 0!
+            Dim first As Long = offset + row * columns
+            For column = 0 To columns - 1
+                total = total + weights(first + column) * inputVector(column)
+            Next
+            result(row) = total
+        Next
+    End Sub
+
+    Private Sub RmsNormalize(ByRef vector() As Single, ByRef weights() As Single, ByVal offset As Long, ByVal epsilon As Single, ByRef result() As Single)
+        Dim total As Single
+        Dim channel As Long
+        For channel = 0 To UBound(vector)
+            total = total + vector(channel) * vector(channel)
+        Next
+        Dim inverse As Single = 1! / Sqr(total / (UBound(vector) + 1) + epsilon)
+        For channel = 0 To UBound(vector)
+            result(channel) = weights(offset + channel) * (inverse * vector(channel))
+        Next
+    End Sub
+
+    Private Sub ApplyRoPE(ByRef vector() As Single, ByVal headWidth As Long, ByVal position As Long)
+        Dim channel As Long
+        For channel = 0 To UBound(vector) Step 2
+            Dim frequency As Single = 1! / (10000! ^ ((channel Mod headWidth) / CSng(headWidth)))
+            Dim angle As Single = position * frequency
+            Dim cosine As Single = Cos(angle)
+            Dim sine As Single = Sin(angle)
+            Dim first As Single = vector(channel)
+            Dim second As Single = vector(channel + 1)
+            vector(channel) = first * cosine - second * sine
+            vector(channel + 1) = first * sine + second * cosine
+        Next
+    End Sub
+
+    Private Sub Attention(ByRef config As LlamaConfig, ByRef state As SequenceState, ByVal cacheLayer As Long, ByRef query() As Single, ByRef result() As Single)
+        Dim headWidth As Long = config.HeadWidth
+        Dim queriesPerKey As Long = config.HeadCount \ config.KeyHeadCount
+        Dim scale As Single = Sqr(headWidth)
+        Dim scores() As Single
+        ReDim scores(0 To state.Position)
+        Dim head As Long
+        Dim timeStep As Long
+        Dim channel As Long
+
+        For head = 0 To config.HeadCount - 1
+            Dim queryStart As Long = head * headWidth
+            ' En GQA varias cabezas de consulta comparten su pareja de K y V.
+            Dim sharedHead As Long = (head \ queriesPerKey) * headWidth
+            For timeStep = 0 To state.Position
+                Dim cacheStart As Long = cacheLayer + timeStep * config.KeyWidth + sharedHead
+                Dim dotProduct As Single = 0!
+                For channel = 0 To headWidth - 1
+                    dotProduct = dotProduct + query(queryStart + channel) * state.Keys(cacheStart + channel)
+                Next
+                scores(timeStep) = dotProduct / scale
+            Next
+            Softmax scores
+
+            For channel = 0 To headWidth - 1
+                Dim total As Single = 0!
+                For timeStep = 0 To state.Position
+                    Dim cacheIndex As Long = cacheLayer + timeStep * config.KeyWidth + sharedHead + channel
+                    total = total + scores(timeStep) * state.Values(cacheIndex)
+                Next
+                result(queryStart + channel) = total
+            Next
+        Next
+    End Sub
+
+    Private Sub Softmax(ByRef scores() As Single)
+        Dim index As Long
+        Dim largest As Single = scores(0)
+        For index = 1 To UBound(scores)
+            If scores(index) > largest Then largest = scores(index)
+        Next
+
+        Dim sum As Single
+        For index = 0 To UBound(scores)
+            scores(index) = Exp(scores(index) - largest)
+            sum = sum + scores(index)
+        Next
+        For index = 0 To UBound(scores)
+            scores(index) = scores(index) / sum
+        Next
+    End Sub
+
+    Private Sub AddResidual(ByRef x() As Single, ByRef updateVector() As Single)
+        Dim channel As Long
+        For channel = 0 To UBound(x)
+            x(channel) = x(channel) + updateVector(channel)
+        Next
+    End Sub
+
+End Module

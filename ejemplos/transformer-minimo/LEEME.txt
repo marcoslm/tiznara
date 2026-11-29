@@ -1,0 +1,42 @@
+Transformer causal mínimo en twinBASIC
+
+Este ejemplo didáctico es independiente de la consola de Tiznara. No requiere descargar modelos.
+
+Abre TiznaraDemo.twinproj en twinBASIC, selecciona win64 y pulsa F5. La salida aparece en Debug Console (Ctrl+G). TiznaraDemo.twin contiene el mismo código fuente en texto plano. El proyecto es autónomo y los pesos están en InitWeights.
+
+Salida esperada
+
+    [inicio, sol] -> sol
+    [luna, sol] -> luna
+    OK: 16 logits comprobados.
+
+El ejemplo tiene cuatro IDs de token, un bloque Transformer, una cabeza de atención, dos componentes por vector y cuatro posiciones de contexto. Usa operaciones escalares sobre valores Single y pesos inventados. Por eso las palabras son etiquetas de IDs y la demostración comprueba el cálculo, no la calidad lingüística.
+
+Cómo leer el código
+
+1. Main crea dos estados independientes que comparten los mismos pesos. En cada estado llama dos veces a Forward. Cada llamada incorpora un token a la secuencia y devuelve cuatro logits, uno por candidato a siguiente token. PrintPrediction elige el ID con el logit mayor.
+
+2. Forward busca el embedding del token y lo normaliza con RMSNorm. Multiply calcula cada componente de salida como el producto escalar de una fila de pesos con el vector de entrada. De ahí salen tres proyecciones del mismo token, Q, K y V.
+
+3. RotatePair aplica RoPE a Q y K en función de la posición. Como el vector solo tiene dos componentes, RoPE es aquí una rotación de un único par. Forward guarda la K y la V en la caché del estado. CausalAttention compara la Q con todas las K disponibles, convierte las puntuaciones en pesos con softmax y mezcla las V con esos pesos.
+
+4. Forward suma la salida de atención al embedding (conexión residual). Después normaliza y aplica la red SwiGLU, que combina dos proyecciones mediante SiLU(gate) × up. Suma otra conexión residual y proyecta el vector normalizado al vocabulario. Esas cuatro puntuaciones son los logits.
+
+Una prueba para seguir en el depurador
+
+Pon un punto de interrupción en la línea Softmax scores, state.Position y avanza sobre ella. Con el primer token, scores(0) vale 1 porque es la única posición disponible. Cuando llega «sol» a la segunda posición, los pesos son aproximadamente (0,180; 0,820) tras «inicio» y (0,590; 0,410) tras «luna». Cambiar el primer token cambia la atención y acaba cambiando el ID que gana, aunque el último token de entrada es el mismo.
+
+Los 16 logits de referencia se calcularon con una implementación independiente de las mismas ecuaciones. CheckLogits compara cada valor con una tolerancia absoluta de 0,00002. Sirve como prueba de regresión al modificar el código.
+
+Referencias
+
+El orden de las operaciones sigue el forward de llama2.c. En llama.cpp, el archivo del modelo Llama construye el mismo tipo de bloque como un grafo de operaciones de tensores. Este ejemplo usa dimensiones fijas y pesos escritos a mano; la carga de checkpoints pertenece al motor principal.
+
+llama2.c, run.c
+https://github.com/karpathy/llama2.c/blob/master/run.c
+
+llama.cpp, construcción del grafo de Llama
+https://github.com/ggml-org/llama.cpp/blob/master/src/models/llama.cpp
+
+TinyStories
+https://huggingface.co/karpathy/tinyllamas

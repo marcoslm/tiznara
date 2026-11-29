@@ -1,0 +1,111 @@
+Module ConsoleIO
+
+    Private Const Utf8 As Long = 65001
+    Private Declare PtrSafe Function GetStdHandle Lib "kernel32" (ByVal kind As Long) As LongPtr
+    Private Declare PtrSafe Function GetConsoleMode Lib "kernel32" (ByVal handle As LongPtr, ByRef mode As Long) As Long
+    Private Declare PtrSafe Function ReadConsoleW Lib "kernel32" (ByVal handle As LongPtr, ByVal buffer As LongPtr, ByVal count As Long, ByRef used As Long, ByVal options As LongPtr) As Long
+    Private Declare PtrSafe Function WriteConsoleW Lib "kernel32" (ByVal handle As LongPtr, ByVal buffer As LongPtr, ByVal count As Long, ByRef used As Long, ByVal reserved As LongPtr) As Long
+    Private Declare PtrSafe Function ReadFile Lib "kernel32" (ByVal handle As LongPtr, ByRef buffer As Byte, ByVal count As Long, ByRef used As Long, ByVal overlapped As LongPtr) As Long
+    Private Declare PtrSafe Function WriteFile Lib "kernel32" (ByVal handle As LongPtr, ByRef buffer As Byte, ByVal count As Long, ByRef used As Long, ByVal overlapped As LongPtr) As Long
+    Private Declare PtrSafe Function WideCharToMultiByte Lib "kernel32" (ByVal page As Long, ByVal flags As Long, ByVal source As LongPtr, ByVal sourceSize As Long, ByVal target As LongPtr, ByVal targetSize As Long, ByVal defaultChar As LongPtr, ByVal usedDefault As LongPtr) As Long
+    Private Declare PtrSafe Function MultiByteToWideChar Lib "kernel32" (ByVal page As Long, ByVal flags As Long, ByVal source As LongPtr, ByVal sourceSize As Long, ByVal target As LongPtr, ByVal targetSize As Long) As Long
+
+    Public Function HasStandardInput() As Boolean
+        Dim handle As LongPtr = GetStdHandle(-10)
+        HasStandardInput = (handle <> 0 And handle <> -1)
+    End Function
+
+    Public Function ReadConsoleLine(ByRef line As String) As Boolean
+        Dim handle As LongPtr = GetStdHandle(-10)
+        Dim mode As Long
+        Dim used As Long
+        Dim ended As Boolean
+        line = vbNullString
+        If handle = 0 Or handle = -1 Then Exit Function
+
+        If GetConsoleMode(handle, mode) <> 0 Then
+            Dim buffer As String = String$(1024, vbNullChar)
+            Do
+                If ReadConsoleW(handle, StrPtr(buffer), Len(buffer), used, 0) = 0 Or used = 0 Then Exit Do
+                line = line & Left$(buffer, used)
+                ended = (Right$(line, 1) = vbLf)
+            Loop Until ended
+        Else
+            ' En una redirección, junta todos los bytes antes de decodificar UTF-8.
+            Dim octet As Byte
+            Dim raw As String
+            Do
+                If ReadFile(handle, octet, 1, used, 0) = 0 Or used = 0 Then Exit Do
+                raw = raw & ChrW$(octet)
+                ended = (octet = 10)
+            Loop Until ended
+            line = TextFromUtf8(raw)
+        End If
+        ReadConsoleLine = ended Or Len(line) > 0
+        If ended Then line = Left$(line, Len(line) - 1)
+        If Right$(line, 1) = vbCr Then line = Left$(line, Len(line) - 1)
+    End Function
+
+    Public Sub PrintLine(ByVal message As String)
+        Debug.Print message
+        WriteText message & vbCrLf
+    End Sub
+
+    Public Sub WriteText(ByVal message As String)
+        Dim handle As LongPtr = GetStdHandle(-11)
+        If handle = 0 Or handle = -1 Or Len(message) = 0 Then Exit Sub
+        Dim mode As Long
+        Dim used As Long
+        If GetConsoleMode(handle, mode) <> 0 Then
+            WriteConsoleW handle, StrPtr(message), Len(message), used, 0
+        Else
+            Dim bytes() As Byte
+            EncodeUtf8 message, bytes
+            Dim offset As Long
+            Do While offset <= UBound(bytes)
+                If WriteFile(handle, bytes(offset), UBound(bytes) - offset + 1, used, 0) = 0 Or used = 0 Then Exit Do
+                offset = offset + used
+            Loop
+        End If
+    End Sub
+
+    ' Cada carácter de esta cadena representa un byte, de 0 a 255.
+    Public Function Utf8FromText(ByVal message As String) As String
+        If Len(message) = 0 Then Exit Function
+        Dim bytes() As Byte
+        EncodeUtf8 message, bytes
+        Utf8FromText = ByteString(bytes)
+    End Function
+
+    Public Function ByteString(ByRef bytes() As Byte) As String
+        Dim raw As String = String$(UBound(bytes) + 1, vbNullChar)
+        Dim index As Long
+        For index = 0 To UBound(bytes)
+            Mid$(raw, index + 1, 1) = ChrW$(bytes(index))
+        Next
+        ByteString = raw
+    End Function
+
+    Public Function TextFromUtf8(ByVal raw As String) As String
+        If Len(raw) = 0 Then Exit Function
+        Dim bytes() As Byte
+        ReDim bytes(0 To Len(raw) - 1)
+        Dim index As Long
+        For index = 0 To UBound(bytes)
+            bytes(index) = CByte(AscW(Mid$(raw, index + 1, 1)))
+        Next
+        Dim count As Long = MultiByteToWideChar(Utf8, 0, VarPtr(bytes(0)), Len(raw), 0, 0)
+        If count = 0 Then Err.Raise 5, "TextFromUtf8", "No se pudo leer UTF-8"
+        Dim message As String = String$(count, vbNullChar)
+        If MultiByteToWideChar(Utf8, 0, VarPtr(bytes(0)), Len(raw), StrPtr(message), count) <> count Then Err.Raise 5, "TextFromUtf8", "No se pudo leer UTF-8"
+        TextFromUtf8 = message
+    End Function
+
+    Private Sub EncodeUtf8(ByVal message As String, ByRef bytes() As Byte)
+        Dim count As Long = WideCharToMultiByte(Utf8, 0, StrPtr(message), Len(message), 0, 0, 0, 0)
+        If count = 0 Then Err.Raise 5, "EncodeUtf8", "No se pudo convertir a UTF-8"
+        ReDim bytes(0 To count - 1)
+        If WideCharToMultiByte(Utf8, 0, StrPtr(message), Len(message), VarPtr(bytes(0)), count, 0, 0) <> count Then Err.Raise 5, "EncodeUtf8", "No se pudo convertir a UTF-8"
+    End Sub
+
+End Module

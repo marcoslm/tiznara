@@ -1,0 +1,203 @@
+Module CeroTokenizer
+
+    ' Identificadores de las clases de la expresión regular de Cero.
+    Private Const Punctuation As Long = 0
+    Private Const AlphaNumeric As Long = 1
+    Private Const DecimalDigit As Long = 2
+    Private Const WhiteSpace As Long = 3
+    Private Const Underscore As Long = 4
+
+    Public Type CeroBpe
+        Pairs As Object
+        FirstPoint() As Long
+        LastPoint() As Long
+        Kind() As Long
+    End Type
+
+    Public Sub LoadCeroVocabulary(ByVal path As String, ByVal size As Long, ByRef vocab As Vocabulary)
+        Dim fileNumber As Long = FreeFile()
+        Dim fileOpen As Boolean
+        On Error GoTo ReadFailed
+        Open path For Binary Access Read Lock Write As #fileNumber
+        fileOpen = True
+        If LOF(fileNumber) < 12 Then Err.Raise 5, "LoadCeroVocabulary", "Cabecera incompleta"
+        Dim magic As Long
+        Dim mergeCount As Long
+        Dim rangeCount As Long
+        Get #fileNumber, , magic
+        Get #fileNumber, , mergeCount
+        Get #fileNumber, , rangeCount
+        If magic <> &H45504243 Or size <> 4096 Or mergeCount <> size - 260 Or rangeCount < 1 Then
+            Err.Raise 5, "LoadCeroVocabulary", "Vocabulario Cero incompatible"
+        End If
+        If LOF(fileNumber) <> 12 + CDbl(mergeCount) * 8 + CDbl(rangeCount) * 12 Then
+            Err.Raise 5, "LoadCeroVocabulary", "Longitud inesperada del vocabulario"
+        End If
+
+        vocab.IsCero = True
+        vocab.StartId = 256 + mergeCount
+        vocab.EndId = vocab.StartId + 3
+        ReDim vocab.Pieces(0 To size - 1)
+        Set vocab.Cero.Pairs = CreateObject("Scripting.Dictionary")
+        Dim id As Long
+        For id = 0 To 255
+            vocab.Pieces(id) = ChrW$(id)
+        Next
+        For id = 256 To vocab.StartId - 1
+            Dim leftId As Long
+            Dim rightId As Long
+            Get #fileNumber, , leftId
+            Get #fileNumber, , rightId
+            If leftId < 0 Or rightId < 0 Or leftId >= id Or rightId >= id Then
+                Err.Raise 5, "LoadCeroVocabulary", "Fusión inválida"
+            End If
+            vocab.Pieces(id) = vocab.Pieces(leftId) & vocab.Pieces(rightId)
+            vocab.Cero.Pairs.Add leftId * size + rightId, id
+        Next
+        vocab.Pieces(vocab.StartId) = "<|inicio|>"
+        vocab.Pieces(vocab.StartId + 1) = "<|usuario|>"
+        vocab.Pieces(vocab.StartId + 2) = "<|asistente|>"
+        vocab.Pieces(vocab.EndId) = "<|fin|>"
+
+        ReDim vocab.Cero.FirstPoint(0 To rangeCount - 1)
+        ReDim vocab.Cero.LastPoint(0 To rangeCount - 1)
+        ReDim vocab.Cero.Kind(0 To rangeCount - 1)
+        Dim previousEnd As Long = -1
+        Dim index As Long
+        For index = 0 To rangeCount - 1
+            Get #fileNumber, , vocab.Cero.FirstPoint(index)
+            Get #fileNumber, , vocab.Cero.LastPoint(index)
+            Get #fileNumber, , vocab.Cero.Kind(index)
+            If vocab.Cero.FirstPoint(index) <= previousEnd Or vocab.Cero.LastPoint(index) < vocab.Cero.FirstPoint(index) Or _
+               vocab.Cero.LastPoint(index) > &H10FFFF Or vocab.Cero.Kind(index) < 1 Or vocab.Cero.Kind(index) > 4 Then
+                Err.Raise 5, "LoadCeroVocabulary", "Intervalo Unicode inválido"
+            End If
+            previousEnd = vocab.Cero.LastPoint(index)
+        Next
+        Close #fileNumber
+        Exit Sub
+
+ReadFailed:
+        Dim number As Long = Err.Number
+        Dim description As String = Err.Description
+        If fileOpen Then Close #fileNumber
+        Err.Raise number, "LoadCeroVocabulary", path & " | " & description
+    End Sub
+
+    Public Sub EncodeCeroPrompt(ByRef vocab As Vocabulary, ByVal message As String, ByRef ids() As Long)
+        ' Cada carácter necesita como máximo cuatro bytes. Las fusiones solo reducen esa cantidad.
+        ReDim ids(0 To Len(message) * 4)
+        ids(0) = vocab.StartId
+        Dim count As Long = 1
+        Dim offsets() As Long
+        Dim classes() As Long
+        ReDim offsets(1 To Len(message) + 1), classes(1 To Len(message) + 1)
+        Dim index As Long = 1
+        Dim points As Long
+        Do While index <= Len(message)
+            points = points + 1
+            offsets(points) = index
+            Dim point As Long = ReadCodePoint(message, index)
+            classes(points) = CodePointClass(vocab.Cero, point)
+        Loop
+        offsets(points + 1) = Len(message) + 1
+        classes(points + 1) = -1
+
+        ' Divide igual que el patrón del autor. Esto impide fusionar entre palabras,
+        ' grupos de hasta tres dígitos, signos o bloques de espacios.
+        Dim first As Long = 1
+        Do While first <= points
+            Dim body As Long = first
+            If Mid$(message, offsets(first), 1) = " " And _
+               classes(first + 1) >= Punctuation And classes(first + 1) <= DecimalDigit Then
+                body = body + 1
+            End If
+            Dim kind As Long = classes(body)
+            Dim limit As Long = body + 1
+            Do While classes(limit) = kind
+                If kind = DecimalDigit And limit - body = 3 Then Exit Do
+                limit = limit + 1
+            Loop
+            ' Al seguir texto, la regla de espacios deja el último para el grupo siguiente.
+            If kind = WhiteSpace And limit <= points And limit - body > 1 Then limit = limit - 1
+            Dim raw As String = Utf8FromText(Mid$(message, offsets(first), offsets(limit) - offsets(first)))
+            AppendCeroPiece vocab, raw, ids, count
+            first = limit
+        Loop
+        ReDim Preserve ids(0 To count - 1)
+    End Sub
+
+    Private Sub AppendCeroPiece(ByRef vocab As Vocabulary, ByVal raw As String, ByRef ids() As Long, ByRef count As Long)
+        Dim first As Long = count
+        Dim index As Long
+        For index = 1 To Len(raw)
+            ids(count) = AscW(Mid$(raw, index, 1))
+            count = count + 1
+        Next
+
+        Dim vocabularySize As Long = UBound(vocab.Pieces) + 1
+        Do
+            Dim bestId As Long = vocabularySize
+            Dim bestPair As Long = -1
+            For index = first To count - 2
+                Dim pair As Long = ids(index) * vocabularySize + ids(index + 1)
+                If vocab.Cero.Pairs.Exists(pair) Then
+                    Dim id As Long = vocab.Cero.Pairs.Item(pair)
+                    If id < bestId Then
+                        bestId = id
+                        bestPair = pair
+                    End If
+                End If
+            Next
+            If bestPair < 0 Then Exit Do
+
+            ' Fusiona todas las apariciones disjuntas de la pareja elegida.
+            Dim source As Long = first
+            Dim target As Long = first
+            Do While source < count
+                If source + 1 < count Then
+                    If ids(source) * vocabularySize + ids(source + 1) = bestPair Then
+                        ids(target) = bestId
+                        target = target + 1
+                        source = source + 2
+                        Continue Do
+                    End If
+                End If
+                ids(target) = ids(source)
+                target = target + 1
+                source = source + 1
+            Loop
+            count = target
+        Loop
+    End Sub
+
+    Private Function ReadCodePoint(ByVal message As String, ByRef index As Long) As Long
+        Dim first As Long = AscW(Mid$(message, index, 1)) And &HFFFF&
+        index = index + 1
+        If first >= &HD800& And first <= &HDBFF& And index <= Len(message) Then
+            Dim second As Long = AscW(Mid$(message, index, 1)) And &HFFFF&
+            If second >= &HDC00& And second <= &HDFFF& Then
+                index = index + 1
+                Return &H10000 + (first - &HD800&) * &H400 + second - &HDC00&
+            End If
+        End If
+        ReadCodePoint = first
+    End Function
+
+    Private Function CodePointClass(ByRef bpe As CeroBpe, ByVal point As Long) As Long
+        Dim first As Long = 0
+        Dim last As Long = UBound(bpe.Kind)
+        Do While first <= last
+            Dim middle As Long = (first + last) \ 2
+            If point < bpe.FirstPoint(middle) Then
+                last = middle - 1
+            ElseIf point > bpe.LastPoint(middle) Then
+                first = middle + 1
+            Else
+                Return bpe.Kind(middle)
+            End If
+        Loop
+        CodePointClass = Punctuation
+    End Function
+
+End Module

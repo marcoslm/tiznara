@@ -1,0 +1,113 @@
+Module MainModule
+
+    Private Declare PtrSafe Sub ExitProcess Lib "kernel32" (ByVal exitCode As Long)
+
+    Public Sub Main()
+        Dim rawArgs As String = Trim$(Command$())
+        Dim args As String = LCase$(rawArgs)
+        If args = "--gguf" Or Left$(args, 7) = "--gguf " Then
+            InspectGguf Trim$(Mid$(rawArgs, 7))
+            Exit Sub
+        End If
+        Dim name As String = "stories"
+        If args = "--cero" Or args = "--test-cero" Then name = "cero"
+        Dim active As ModelSession
+        OpenModel name, active
+        DescribeModel active
+        If App.IsInIDE Or args = "--test" Or args = "--test-cero" Or Not HasStandardInput() Then
+            VerifyCurrentModel active
+        Else
+            RunConsole active
+        End If
+    End Sub
+
+    Private Sub InspectGguf(ByVal path As String)
+        On Error GoTo InspectFailed
+        If Len(path) >= 2 And Left$(path, 1) = """" And Right$(path, 1) = """" Then
+            path = Mid$(path, 2, Len(path) - 2)
+        End If
+        If Len(path) = 0 Then
+            PrintLine "Uso: Tiznara_win64.exe --gguf archivo.gguf"
+            If Not App.IsInIDE Then ExitProcess 2
+            Exit Sub
+        End If
+
+        Dim info As GgufInfo
+        ReadGguf path, info
+        ListGguf info
+        Exit Sub
+
+InspectFailed:
+        PrintLine "Error GGUF | " & Err.Description
+        If Not App.IsInIDE Then ExitProcess 1
+    End Sub
+
+    ' La referencia tiene dos Long de cabecera y una fila (ID, logits Single) por posición.
+    Private Sub VerifyLogits(ByRef model As LlamaModel, ByVal path As String)
+        Const tolerance As Single = 0.0002!
+        Dim fileNumber As Long = FreeFile()
+        Dim fileOpen As Boolean
+        On Error GoTo ReadFailed
+        Open path For Binary Access Read Lock Write As #fileNumber
+        fileOpen = True
+        If LOF(fileNumber) < 8 Then Err.Raise 5, "VerifyLogits", "Referencia incompleta"
+        Dim positions As Long
+        Dim vocabulary As Long
+        Get #fileNumber, , positions
+        Get #fileNumber, , vocabulary
+        If positions < 1 Or positions > model.Config.ContextLength Or vocabulary <> model.Config.VocabularySize Then
+            Err.Raise 5, "VerifyLogits", "Las dimensiones de la referencia no coinciden con el modelo"
+        End If
+        If LOF(fileNumber) <> 8 + 4 * CDbl(positions) * (1 + CDbl(vocabulary)) Then
+            Err.Raise 5, "VerifyLogits", "Longitud de referencia inesperada"
+        End If
+
+        Dim logits() As Single
+        Dim expected() As Single
+        ReDim expected(0 To vocabulary - 1)
+        Dim state As SequenceState
+        InitSequence model.Config, positions, state
+        Dim position As Long
+        Dim tokenId As Long
+        Dim candidate As Long
+        Dim maxDifference As Single
+        For position = 0 To positions - 1
+            Get #fileNumber, , tokenId
+            Get #fileNumber, , expected
+            Forward model, state, tokenId, logits
+            For candidate = 0 To vocabulary - 1
+                Dim difference As Single = Abs(logits(candidate) - expected(candidate))
+                If difference > tolerance Then
+                    Err.Raise 5, "VerifyLogits", "Diferencia " & difference & " en posición " & position & ", token " & candidate
+                End If
+                If difference > maxDifference Then maxDifference = difference
+            Next
+            Dim prediction As Long = BestToken(logits)
+            If prediction <> BestToken(expected) Then Err.Raise 5, "VerifyLogits", "La predicción difiere en posición " & position
+            PrintLine "Pos " & position & " | entra " & tokenId & " | predice " & prediction
+        Next
+        Close #fileNumber
+        PrintLine "OK | " & positions * vocabulary & " logits | error maximo " & maxDifference
+        Exit Sub
+
+ReadFailed:
+        Dim number As Long = Err.Number
+        Dim description As String = Err.Description
+        If fileOpen Then Close #fileNumber
+        Err.Raise number, "VerifyLogits", description
+    End Sub
+
+    Public Function BestToken(ByRef scores() As Single) As Long
+        Dim best As Long
+        Dim candidate As Long
+        For candidate = 1 To UBound(scores)
+            If scores(candidate) > scores(best) Then best = candidate
+        Next
+        BestToken = best
+    End Function
+
+    Public Sub VerifyCurrentModel(ByRef active As ModelSession)
+        VerifyLogits active.Model, active.ReferencePath
+    End Sub
+
+End Module

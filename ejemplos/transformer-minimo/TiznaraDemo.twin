@@ -1,0 +1,263 @@
+Module TiznaraDemo
+
+    ' Un Transformer causal de una capa, una cabeza y dos canales.
+    ' Referencia de las operaciones: forward() de llama2.c, de Andrej Karpathy.
+    Private Const ModelWidth As Long = 2
+    Private Const VocabularySize As Long = 4
+    Private Const ContextSize As Long = 4
+    Private Const NormEpsilon As Single = 0.00001!
+
+    Private Type ModelWeights
+        Embedding(0 To VocabularySize - 1, 0 To ModelWidth - 1) As Single
+        AttentionNorm(0 To ModelWidth - 1) As Single
+        Query(0 To ModelWidth - 1, 0 To ModelWidth - 1) As Single
+        Key(0 To ModelWidth - 1, 0 To ModelWidth - 1) As Single
+        Value(0 To ModelWidth - 1, 0 To ModelWidth - 1) As Single
+        AttentionOutput(0 To ModelWidth - 1, 0 To ModelWidth - 1) As Single
+        FeedForwardNorm(0 To ModelWidth - 1) As Single
+        Gate(0 To ModelWidth - 1, 0 To ModelWidth - 1) As Single
+        Up(0 To ModelWidth - 1, 0 To ModelWidth - 1) As Single
+        Down(0 To ModelWidth - 1, 0 To ModelWidth - 1) As Single
+        FinalNorm(0 To ModelWidth - 1) As Single
+        Classifier(0 To VocabularySize - 1, 0 To ModelWidth - 1) As Single
+    End Type
+
+    Private Type SequenceState
+        Position As Long
+        Keys(0 To ContextSize - 1, 0 To ModelWidth - 1) As Single
+        Values(0 To ContextSize - 1, 0 To ModelWidth - 1) As Single
+    End Type
+
+    Private Declare PtrSafe Function GetStdHandle Lib "kernel32" (ByVal handleKind As Long) As LongPtr
+    Private Declare PtrSafe Function WriteFile Lib "kernel32" (ByVal handle As LongPtr, ByRef firstByte As Byte, ByVal size As Long, ByRef bytesWritten As Long, ByVal overlapped As LongPtr) As Long
+    Private Const StdOutput As Long = -11
+
+    Public Sub Main()
+        Dim weights As ModelWeights
+        Dim firstSequence As SequenceState
+        Dim secondSequence As SequenceState
+        Dim logits(0 To VocabularySize - 1) As Single
+        InitWeights weights
+
+        Forward weights, firstSequence, 0, logits
+        CheckLogits logits, 0.287122!, 1.034176!, -1.066025!, 0.283369!
+        Forward weights, firstSequence, 1, logits
+        CheckLogits logits, -0.270948!, 0.862455!, 0.710523!, -0.825486!
+        PrintPrediction "[inicio, sol]", logits
+
+        Forward weights, secondSequence, 2, logits
+        CheckLogits logits, -0.352311!, -0.797645!, 1.232311!, -0.490791!
+        Forward weights, secondSequence, 1, logits
+        CheckLogits logits, -0.356236!, 0.498047!, 1.036376!, -0.892291!
+        PrintPrediction "[luna, sol]", logits
+
+        PrintLine "OK: 16 logits comprobados."
+    End Sub
+
+    ' Consume un ID, guarda su K/V y calcula un logit por posible token siguiente.
+    Private Sub Forward(ByRef weights As ModelWeights, ByRef state As SequenceState, ByVal tokenId As Long, ByRef logits() As Single)
+        If tokenId < 0 Or tokenId >= VocabularySize Then Err.Raise 5, "Forward", "ID de token fuera del vocabulario"
+        If state.Position >= ContextSize Then Err.Raise 5, "Forward", "Contexto lleno"
+
+        Dim position As Long = state.Position
+        Dim x(0 To ModelWidth - 1) As Single
+        Dim normalized(0 To ModelWidth - 1) As Single
+        Dim query(0 To ModelWidth - 1) As Single
+        Dim key(0 To ModelWidth - 1) As Single
+        Dim value(0 To ModelWidth - 1) As Single
+        Dim attended(0 To ModelWidth - 1) As Single
+        Dim projected(0 To ModelWidth - 1) As Single
+        Dim gate(0 To ModelWidth - 1) As Single
+        Dim up(0 To ModelWidth - 1) As Single
+        Dim channel As Long
+
+        ' 1. Busca el vector inicial del token en la tabla de embeddings.
+        For channel = 0 To ModelWidth - 1
+            x(channel) = weights.Embedding(tokenId, channel)
+        Next
+
+        ' 2. La Q pregunta por el contexto. Las K se comparan con la Q.
+        '    Las V aportan el contenido que se mezcla según esa comparación.
+        RmsNormalize x, weights.AttentionNorm, normalized
+        Multiply weights.Query, normalized, query
+        Multiply weights.Key, normalized, key
+        Multiply weights.Value, normalized, value
+        RotatePair query, position
+        RotatePair key, position
+        For channel = 0 To ModelWidth - 1
+            state.Keys(position, channel) = key(channel)
+            state.Values(position, channel) = value(channel)
+        Next
+        CausalAttention state, query, attended
+        Multiply weights.AttentionOutput, attended, projected
+        For channel = 0 To ModelWidth - 1
+            x(channel) = x(channel) + projected(channel)
+        Next
+
+        ' 3. SwiGLU transforma el vector del token después de la atención.
+        RmsNormalize x, weights.FeedForwardNorm, normalized
+        Multiply weights.Gate, normalized, gate
+        Multiply weights.Up, normalized, up
+        For channel = 0 To ModelWidth - 1
+            gate(channel) = (gate(channel) / (1! + Exp(-gate(channel)))) * up(channel)
+        Next
+        Multiply weights.Down, gate, projected
+        For channel = 0 To ModelWidth - 1
+            x(channel) = x(channel) + projected(channel)
+        Next
+
+        ' 4. Proyecta el vector final a una puntuación por token del vocabulario.
+        RmsNormalize x, weights.FinalNorm, normalized
+        Multiply weights.Classifier, normalized, logits
+        state.Position = position + 1
+    End Sub
+
+    Private Sub Multiply(ByRef matrix() As Single, ByRef vector() As Single, ByRef result() As Single)
+        Dim row As Long
+        Dim column As Long
+        Dim total As Single
+        For row = 0 To UBound(matrix, 1)
+            total = 0!
+            For column = 0 To UBound(matrix, 2)
+                total = total + matrix(row, column) * vector(column)
+            Next
+            result(row) = total
+        Next
+    End Sub
+
+    Private Sub RmsNormalize(ByRef inputVector() As Single, ByRef scale() As Single, ByRef outputVector() As Single)
+        Dim sumSquares As Single
+        Dim channel As Long
+        For channel = 0 To ModelWidth - 1
+            sumSquares = sumSquares + inputVector(channel) * inputVector(channel)
+        Next
+        Dim rms As Single = Sqr(sumSquares / ModelWidth + NormEpsilon)
+        For channel = 0 To ModelWidth - 1
+            outputVector(channel) = (inputVector(channel) / rms) * scale(channel)
+        Next
+    End Sub
+
+    Private Sub RotatePair(ByRef vector() As Single, ByVal position As Long)
+        ' En RoPE, el primer par gira a 1 radián por posición. Aquí es el único par.
+        Dim first As Single = vector(0)
+        Dim second As Single = vector(1)
+        Dim cosine As Single = Cos(position)
+        Dim sine As Single = Sin(position)
+        vector(0) = first * cosine - second * sine
+        vector(1) = first * sine + second * cosine
+    End Sub
+
+    Private Sub CausalAttention(ByRef state As SequenceState, ByRef query() As Single, ByRef attended() As Single)
+        Dim scores(0 To ContextSize - 1) As Single
+        Dim timeStep As Long
+        Dim channel As Long
+        Dim dotProduct As Single
+        Dim scale As Single = 1! / Sqr(ModelWidth)
+        ' Solo se leen las posiciones que ya han pasado por Forward, incluida la actual.
+        For timeStep = 0 To state.Position
+            dotProduct = 0!
+            For channel = 0 To ModelWidth - 1
+                dotProduct = dotProduct + query(channel) * state.Keys(timeStep, channel)
+            Next
+            scores(timeStep) = dotProduct * scale
+        Next
+        Softmax scores, state.Position
+
+        For channel = 0 To ModelWidth - 1
+            attended(channel) = 0!
+            For timeStep = 0 To state.Position
+                attended(channel) = attended(channel) + scores(timeStep) * state.Values(timeStep, channel)
+            Next
+        Next
+    End Sub
+
+    Private Sub Softmax(ByRef scores() As Single, ByVal last As Long)
+        Dim largest As Single = scores(0)
+        Dim index As Long
+        For index = 1 To last
+            If scores(index) > largest Then largest = scores(index)
+        Next
+
+        ' Restar el máximo conserva los pesos relativos y evita exponenciales enormes.
+        Dim total As Single
+        For index = 0 To last
+            scores(index) = Exp(scores(index) - largest)
+            total = total + scores(index)
+        Next
+        For index = 0 To last
+            scores(index) = scores(index) / total
+        Next
+    End Sub
+
+    Private Sub InitWeights(ByRef weights As ModelWeights)
+        ' Pesos inventados, fijos y pequeños para poder inspeccionarlos en el depurador.
+        SetRow weights.Embedding, 0, 1!, -0.25!
+        SetRow weights.Embedding, 1, 0.2!, 0.9!
+        SetRow weights.Embedding, 2, -0.8!, 0.35!
+        SetRow weights.Embedding, 3, 0.4!, -0.7!
+        weights.AttentionNorm(0) = 1!
+        weights.AttentionNorm(1) = 1.1!
+        SetRow weights.Query, 0, 0.7!, -0.2!
+        SetRow weights.Query, 1, 0.3!, 0.8!
+        SetRow weights.Key, 0, 0.6!, 0.15!
+        SetRow weights.Key, 1, -0.4!, 0.5!
+        SetRow weights.Value, 0, 0.4!, 0.3!
+        SetRow weights.Value, 1, -0.2!, 0.7!
+        SetRow weights.AttentionOutput, 0, 0.8!, 0.2!
+        SetRow weights.AttentionOutput, 1, 0.1!, 0.6!
+        weights.FeedForwardNorm(0) = 0.95!
+        weights.FeedForwardNorm(1) = 1.05!
+        SetRow weights.Gate, 0, 0.5!, -0.3!
+        SetRow weights.Gate, 1, 0.2!, 0.7!
+        SetRow weights.Up, 0, 0.3!, 0.8!
+        SetRow weights.Up, 1, -0.6!, 0.4!
+        SetRow weights.Down, 0, 0.9!, -0.2!
+        SetRow weights.Down, 1, 0.25!, 0.5!
+        weights.FinalNorm(0) = 1.05!
+        weights.FinalNorm(1) = 0.9!
+        SetRow weights.Classifier, 0, 0.1!, -0.3!
+        SetRow weights.Classifier, 1, 0.85!, 0.25!
+        SetRow weights.Classifier, 2, -0.45!, 0.9!
+        SetRow weights.Classifier, 3, -0.05!, -0.7!
+    End Sub
+
+    Private Sub SetRow(ByRef matrix() As Single, ByVal row As Long, ByVal first As Single, ByVal second As Single)
+        matrix(row, 0) = first
+        matrix(row, 1) = second
+    End Sub
+
+    Private Sub CheckLogits(ByRef logits() As Single, ByVal a As Single, ByVal b As Single, ByVal c As Single, ByVal d As Single)
+        Dim expected(0 To VocabularySize - 1) As Single
+        expected(0) = a
+        expected(1) = b
+        expected(2) = c
+        expected(3) = d
+        Dim tokenId As Long
+        For tokenId = 0 To VocabularySize - 1
+            If Abs(logits(tokenId) - expected(tokenId)) > 0.00002! Then
+                Err.Raise 5, "CheckLogits", "Logit del token " & tokenId & ": esperado " & expected(tokenId) & ", obtenido " & logits(tokenId)
+            End If
+        Next
+    End Sub
+
+    Private Sub PrintPrediction(ByVal prefix As String, ByRef logits() As Single)
+        Dim best As Long = 0
+        Dim tokenId As Long
+        For tokenId = 1 To VocabularySize - 1
+            If logits(tokenId) > logits(best) Then best = tokenId
+        Next
+        Dim tokenNames As Variant = Split("inicio sol luna fin", " ")
+        PrintLine prefix & " -> " & tokenNames(best)
+    End Sub
+
+    Private Sub PrintLine(ByVal message As String)
+        Debug.Print message
+        ' La misma salida se puede capturar cuando el programa corre fuera del IDE.
+        Dim output As LongPtr = GetStdHandle(StdOutput)
+        If output = 0 Or output = -1 Then Exit Sub
+        Dim bytes() As Byte = StrConv(message & vbCrLf, vbFromUnicode)
+        Dim written As Long
+        WriteFile output, bytes(0), UBound(bytes) + 1, written, 0
+    End Sub
+
+End Module

@@ -1,0 +1,41 @@
+Tiznara · Consola de inferencia
+
+TinyStories es un conjunto de cuentos breves en inglés creado para estudiar
+cuánto puede aprender un modelo de lenguaje pequeño. Stories260K es un modelo
+entrenado por Andrej Karpathy con esos cuentos. Su checkpoint FP32 pesa poco más de 1 MB.
+
+Con /modelo cero puedes continuar «Había una vez» con cero-micro-es base,
+de Jhoni Cerón. /modelo stories vuelve al inglés. --cero inicia con Cero.
+
+Abre Build\Tiznara_win64.exe. Escribe el inicio de un cuento en
+inglés y pulsa Intro. Por ejemplo, escribe «Once upon a time». La consola
+muestra sus IDs y hasta 64 tokens de continuación, como IDs y como texto.
+Con Intro en una línea vacía puedes generar desde el token de inicio.
+
+También puedes introducir directamente «/ids 1 403 407 261 378». Esos son
+los mismos IDs que obtiene el tokenizador para «Once upon a time», incluido
+el 1 de inicio. La consola reconstruye el texto de los IDs y muestra la
+misma continuación. Usa comas o espacios entre los números.
+
+Cada entrada inicia una secuencia nueva. Después de procesarla, el motor
+elige el ID con mayor puntuación y lo devuelve a Forward para calcular
+el siguiente. El resultado es una continuación del cuento en curso.
+Escribe /salir para cerrar la consola.
+
+Prueba numérica
+
+/prueba comprueba el modelo activo. Desde la terminal, usa --test para
+Stories260K o --test-cero para Cero. Las pruebas terminan con «OK» y el
+total de logits comparados. Para ejecutar ambas y comprobar el GGUF local,
+ejecuta .\tools\verificar.ps1 desde la raíz.
+
+Inspección de GGUF
+
+Desde la raíz, puedes inspeccionar el Stories260K de ggml-org que está en
+models. Para inspeccionar otro GGUF, pasa su ruta al mismo comando.
+
+  .\Build\Tiznara_win64.exe --gguf models\stories260K.gguf
+
+Para preparar los modelos, consulta models/README.md. Para generar el EXE
+u obtener la variante del verificador para terminales no interactivas,
+consulta docs/COMPILAR.md.

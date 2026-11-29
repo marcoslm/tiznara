@@ -1,0 +1,43 @@
+Module ModelSelection
+
+    Public Type ModelSession
+        Model As LlamaModel
+        Vocab As Vocabulary
+        Title As String
+        ReferencePath As String
+    End Type
+
+    Public Sub OpenModel(ByVal name As String, ByRef active As ModelSession)
+        ' Carga primero en una variable local para poder seguir usando el modelo
+        ' anterior si faltan archivos o el vocabulario es incorrecto.
+        Dim candidate As ModelSession
+        Dim root As String = ProjectDirectory()
+        Select Case name
+            Case "stories"
+                LoadCheckpoint root & "\models\stories260K.bin", candidate.Model
+                LoadVocabulary root & "\models\tok512.bin", candidate.Model.Config.VocabularySize, candidate.Vocab
+                candidate.Title = "Stories260K (inglés)"
+                candidate.ReferencePath = root & "\reference\stories260K-logits.bin"
+            Case "cero"
+                LoadCheckpoint root & "\models\cero-micro-es.bin", candidate.Model
+                candidate.Model.Config.NormEpsilon = 0.000001!
+                LoadCeroVocabulary root & "\models\tok-cero.bin", candidate.Model.Config.VocabularySize, candidate.Vocab
+                candidate.Title = "cero-micro-es (español)"
+                candidate.ReferencePath = root & "\reference\cero-micro-logits.bin"
+            Case Else
+                Err.Raise 5, "OpenModel", "Modelos disponibles: cero y stories."
+        End Select
+        active = candidate
+    End Sub
+
+    Public Sub DescribeModel(ByRef active As ModelSession)
+        PrintLine active.Title & " | " & active.Model.Config.LayerCount & " capas, " & _
+                  active.Model.Config.Width & " canales, " & active.Model.Config.VocabularySize & " tokens"
+    End Sub
+
+    Private Function ProjectDirectory() As String
+        ProjectDirectory = App.Path
+        If Len(Dir$(ProjectDirectory & "\models\stories260K.bin")) = 0 Then ProjectDirectory = ProjectDirectory & "\.."
+    End Function
+
+End Module

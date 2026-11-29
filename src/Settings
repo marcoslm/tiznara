@@ -1,0 +1,46 @@
+{
+  "configuration.inherits": "Defaults",
+  "project.buildPath": "${SourcePath}\\Build\\${ProjectName}_${Architecture}.${FileExtension}",
+  "project.buildType": "Standard EXE",
+  "project.description": "Motor de inferencia en twinBASIC",
+  "project.exportPathIsV2": true,
+  "project.id": "{CA8FA241-5109-4606-B4B1-837DA20ECB37}",
+  "project.isConsoleApplication": true,
+  "project.name": "Tiznara",
+  "project.optionExplicit": true,
+  "project.references": [
+    {
+      "id": "{00020430-0000-0000-C000-000000000046}",
+      "lcid": 0,
+      "name": "OLE Automation",
+      "path32": "C:\\Windows\\SysWow64\\stdole2.tlb",
+      "path64": "C:\\Windows\\System32\\stdole2.tlb",
+      "symbolId": "stdole",
+      "versionMajor": 2,
+      "versionMinor": 0
+    },
+    {
+      "id": "{C192FB39-64CA-4D9B-B477-A5502F48EFCC}",
+      "isCompilerPackage": true,
+      "licence": "MIT",
+      "name": "[COMPILER PACKAGE] twinBASIC - App global class object",
+      "path32": "",
+      "path64": "",
+      "publisher": "TWINBASIC-COMPILER",
+      "symbolId": "AppGlobalClassProject",
+      "versionBuild": 0,
+      "versionMajor": 1,
+      "versionMinor": 0,
+      "versionRevision": 0
+    }
+  ],
+  "project.settingsVersion": 1,
+  "project.startupObject": "Sub Main",
+  "project.warnings": {
+    "errors": [],
+    "hints": [],
+    "ignored": [],
+    "info": []
+  },
+  "runtime.useUnicodeStandardLibrary": true
+}

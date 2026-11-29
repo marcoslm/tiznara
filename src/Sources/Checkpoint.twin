@@ -1,0 +1,120 @@
+Module Checkpoint
+
+    ' Formato binario FP32 original de llama2.c (exportación v0).
+    Public Type LlamaConfig
+        Width As Long
+        HiddenWidth As Long
+        LayerCount As Long
+        HeadCount As Long
+        KeyHeadCount As Long
+        VocabularySize As Long
+        ContextLength As Long
+        HeadWidth As Long
+        KeyWidth As Long
+        NormEpsilon As Single
+    End Type
+
+    Public Type LlamaModel
+        Config As LlamaConfig
+        Data() As Single
+        Embedding As Long
+        AttentionNorm As Long
+        Query As Long
+        Key As Long
+        Value As Long
+        AttentionOutput As Long
+        FeedForwardNorm As Long
+        Gate As Long
+        Down As Long
+        Up As Long
+        FinalNorm As Long
+        Classifier As Long
+    End Type
+
+    Public Sub LoadCheckpoint(ByVal path As String, ByRef model As LlamaModel)
+        Dim fileNumber As Long = FreeFile()
+        Dim fileOpen As Boolean
+        On Error GoTo ReadFailed
+        Open path For Binary Access Read Lock Write As #fileNumber
+        fileOpen = True
+        Const headerBytes As Long = 7 * 4
+        If LOF(fileNumber) < headerBytes Then Err.Raise 5, "LoadCheckpoint", "Cabecera incompleta"
+
+        ' Siete enteros little-endian, seguidos de los tensores Single.
+        Dim header(0 To 6) As Long
+        Get #fileNumber, , header
+        Dim config As LlamaConfig
+        config.Width = header(0)
+        config.HiddenWidth = header(1)
+        config.LayerCount = header(2)
+        config.HeadCount = header(3)
+        config.KeyHeadCount = header(4)
+        If header(5) = -2147483648# Then Err.Raise 5, "LoadCheckpoint", "Vocabulario inválido"
+        config.VocabularySize = Abs(header(5))
+        config.ContextLength = header(6)
+        If config.Width <= 0 Or config.HiddenWidth <= 0 Or config.LayerCount <= 0 Or _
+           config.HeadCount <= 0 Or config.KeyHeadCount <= 0 Or _
+           config.VocabularySize <= 0 Or config.ContextLength <= 0 Then
+            Err.Raise 5, "LoadCheckpoint", "Dimensiones inválidas en la cabecera"
+        End If
+        If config.Width Mod config.HeadCount <> 0 Or config.HeadCount Mod config.KeyHeadCount <> 0 Then
+            Err.Raise 5, "LoadCheckpoint", "Distribución inválida de cabezas de atención"
+        End If
+        config.HeadWidth = config.Width \ config.HeadCount
+        If config.HeadWidth Mod 2 <> 0 Then Err.Raise 5, "LoadCheckpoint", "RoPE necesita pares de componentes"
+        config.KeyWidth = config.HeadWidth * config.KeyHeadCount
+        config.NormEpsilon = 0.00001!
+
+        ' Calculamos en Double antes de reservar memoria. El tamaño real del fichero
+        ' acota todos los productos que luego se usan como índices Long.
+        Dim width As Double = config.Width
+        Dim layers As Double = config.LayerCount
+        Dim embeddingSize As Double = width * config.VocabularySize
+        Dim normSize As Double = layers * width
+        Dim attentionSize As Double = layers * width * width
+        Dim keySize As Double = layers * width * config.KeyWidth
+        Dim mlpSize As Double = layers * width * config.HiddenWidth
+        Dim ropeSize As Double = CDbl(config.ContextLength) * config.HeadWidth
+        Dim total As Double = embeddingSize + 2 * normSize + 2 * attentionSize + 2 * keySize + 3 * mlpSize + width + ropeSize
+        If header(5) < 0 Then total = total + embeddingSize
+        If headerBytes + 4 * total <> LOF(fileNumber) Then
+            Err.Raise 5, "LoadCheckpoint", "El tamaño no coincide con un checkpoint FP32 v0 de llama2.c"
+        End If
+
+        ' La posición es un índice de Single, no un desplazamiento en bytes.
+        Dim offset As Long
+        model.Config = config
+        model.Embedding = TensorOffset(offset, CLng(embeddingSize))
+        model.AttentionNorm = TensorOffset(offset, CLng(normSize))
+        model.Query = TensorOffset(offset, CLng(attentionSize))
+        model.Key = TensorOffset(offset, CLng(keySize))
+        model.Value = TensorOffset(offset, CLng(keySize))
+        model.AttentionOutput = TensorOffset(offset, CLng(attentionSize))
+        model.FeedForwardNorm = TensorOffset(offset, CLng(normSize))
+        model.Gate = TensorOffset(offset, CLng(mlpSize))
+        model.Down = TensorOffset(offset, CLng(mlpSize))
+        model.Up = TensorOffset(offset, CLng(mlpSize))
+        model.FinalNorm = TensorOffset(offset, config.Width)
+        ' El formato guarda dos tablas RoPE históricas. Calculamos los ángulos en Forward.
+        offset = offset + CLng(ropeSize)
+        model.Classifier = model.Embedding
+        If header(5) < 0 Then model.Classifier = TensorOffset(offset, CLng(embeddingSize))
+
+        ReDim model.Data(0 To CLng(total) - 1)
+        Get #fileNumber, , model.Data
+        Close #fileNumber
+        Exit Sub
+
+ReadFailed:
+        Dim number As Long = Err.Number
+        Dim description As String = Err.Description
+        If fileOpen Then Close #fileNumber
+        Err.Raise number, "LoadCheckpoint", path & " | " & description
+    End Sub
+
+    Private Function TensorOffset(ByRef offset As Long, ByVal count As Long) As Long
+        TensorOffset = offset
+        offset = offset + count
+    End Function
+
+End Module

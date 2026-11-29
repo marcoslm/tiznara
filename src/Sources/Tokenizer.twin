@@ -1,0 +1,148 @@
+Module Tokenizer
+
+    Public Const StartToken As Long = 1
+    Public Const EndToken As Long = 2
+    Private Const FirstByteToken As Long = 3
+    Private Const ByteTokenCount As Long = 256
+
+    Public Type Vocabulary
+        Pieces() As String
+        Scores() As Single
+        Lookup As Object
+        StartId As Long
+        EndId As Long
+        IsCero As Boolean
+        Cero As CeroBpe
+    End Type
+
+    Public Sub LoadVocabulary(ByVal path As String, ByVal size As Long, ByRef vocab As Vocabulary)
+        If size < FirstByteToken + ByteTokenCount Then Err.Raise 5, "LoadVocabulary", "Vocabulario sin tokens de byte"
+        Dim fileNumber As Long = FreeFile()
+        Dim fileOpen As Boolean
+        On Error GoTo ReadFailed
+        Open path For Binary Access Read Lock Write As #fileNumber
+        fileOpen = True
+        Dim length As Long = LOF(fileNumber)
+        If (length - 4) \ 8 < size Then Err.Raise 5, "LoadVocabulary", "Archivo incompleto"
+        Dim maximum As Long
+        Get #fileNumber, , maximum
+        If maximum < 1 Or maximum > length Then Err.Raise 5, "LoadVocabulary", "Cabecera inválida"
+
+        vocab.StartId = StartToken
+        vocab.EndId = EndToken
+        ReDim vocab.Pieces(0 To size - 1), vocab.Scores(0 To size - 1)
+        Set vocab.Lookup = CreateObject("Scripting.Dictionary")
+        vocab.Lookup.CompareMode = vbBinaryCompare
+        Dim id As Long
+        Dim bytes() As Byte
+        For id = 0 To size - 1
+            If length - Seek(fileNumber) + 1 < 8 Then Err.Raise 5, "LoadVocabulary", "Entrada incompleta"
+            Dim pieceLength As Long
+            Get #fileNumber, , vocab.Scores(id)
+            Get #fileNumber, , pieceLength
+            If pieceLength < 1 Or pieceLength > maximum Or pieceLength > length - Seek(fileNumber) + 1 Then
+                Err.Raise 5, "LoadVocabulary", "Longitud de pieza inválida"
+            End If
+            ReDim bytes(0 To pieceLength - 1)
+            Get #fileNumber, , bytes
+            vocab.Pieces(id) = ByteString(bytes)
+            vocab.Lookup.Add vocab.Pieces(id), id
+        Next
+        If Seek(fileNumber) - 1 <> length Then Err.Raise 5, "LoadVocabulary", "Tamaño de vocabulario inesperado"
+        If Not vocab.Lookup.Exists(" ") Then Err.Raise 5, "LoadVocabulary", "Falta el token de espacio"
+        For id = 0 To ByteTokenCount - 1
+            If vocab.Pieces(FirstByteToken + id) <> "<0x" & Right$("0" & Hex$(id), 2) & ">" Then
+                Err.Raise 5, "LoadVocabulary", "Orden de tokens de byte inesperado"
+            End If
+        Next
+        Close #fileNumber
+        Exit Sub
+
+ReadFailed:
+        Dim number As Long = Err.Number
+        Dim description As String = Err.Description
+        If fileOpen Then Close #fileNumber
+        Err.Raise number, "LoadVocabulary", path & " | " & description
+    End Sub
+
+    Public Sub EncodePrompt(ByRef vocab As Vocabulary, ByVal message As String, ByRef ids() As Long)
+        If vocab.IsCero Then
+            EncodeCeroPrompt vocab, message, ids
+            Exit Sub
+        End If
+        Dim raw As String = Utf8FromText(message)
+        ReDim ids(0 To Len(raw) + 1)
+        ids(0) = StartToken
+        Dim count As Long = 1
+        If Len(raw) > 0 Then
+            ' SentencePiece añade un espacio al comienzo del texto.
+            ids(count) = vocab.Lookup.Item(" ")
+            count = count + 1
+        End If
+
+        Dim position As Long = 1
+        Do While position <= Len(raw)
+            Dim nextPosition As Long = position + 1
+            Do While nextPosition <= Len(raw)
+                If (AscW(Mid$(raw, nextPosition, 1)) And &HC0) <> &H80 Then Exit Do
+                nextPosition = nextPosition + 1
+            Loop
+            Dim piece As String = Mid$(raw, position, nextPosition - position)
+            If vocab.Lookup.Exists(piece) Then
+                ids(count) = vocab.Lookup.Item(piece)
+                count = count + 1
+            Else
+                ' Si el carácter no está en el vocabulario, conserva sus bytes.
+                Dim index As Long
+                For index = position To nextPosition - 1
+                    ids(count) = FirstByteToken + AscW(Mid$(raw, index, 1))
+                    count = count + 1
+                Next
+            End If
+            position = nextPosition
+        Loop
+
+        ' Une repetidamente la pareja adyacente con mayor puntuación.
+        Do
+            Dim bestPosition As Long = -1
+            Dim bestId As Long = 0
+            Dim pairIndex As Long
+            For pairIndex = 0 To count - 2
+                Dim candidate As String = vocab.Pieces(ids(pairIndex)) & vocab.Pieces(ids(pairIndex + 1))
+                If vocab.Lookup.Exists(candidate) Then
+                    Dim id As Long = vocab.Lookup.Item(candidate)
+                    If bestPosition < 0 Or vocab.Scores(id) > vocab.Scores(bestId) Then
+                        bestPosition = pairIndex
+                        bestId = id
+                    End If
+                End If
+            Next
+            If bestPosition < 0 Then Exit Do
+            ids(bestPosition) = bestId
+            For pairIndex = bestPosition + 1 To count - 2
+                ids(pairIndex) = ids(pairIndex + 1)
+            Next
+            count = count - 1
+        Loop
+        ReDim Preserve ids(0 To count - 1)
+    End Sub
+
+    Public Function DecodeTokens(ByRef vocab As Vocabulary, ByRef ids() As Long, ByVal count As Long, ByVal previous As Long) As String
+        Dim raw As String
+        Dim index As Long
+        For index = 0 To count - 1
+            Dim id As Long = ids(index)
+            Dim piece As String = vocab.Pieces(id)
+            If vocab.IsCero Then
+                If id < vocab.StartId Then raw = raw & piece
+            Else
+                If previous = StartToken And Left$(piece, 1) = " " Then piece = Mid$(piece, 2)
+                If id >= FirstByteToken And id < FirstByteToken + ByteTokenCount Then piece = ChrW$(id - FirstByteToken)
+                If id <> StartToken And id <> EndToken Then raw = raw & piece
+            End If
+            previous = id
+        Next
+        DecodeTokens = TextFromUtf8(raw)
+    End Function
+
+End Module
