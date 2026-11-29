@@ -58,6 +58,16 @@ Module Gguf
     Private Declare PtrSafe Function CloseHandle Lib "kernel32" (ByVal handle As LongPtr) As Long
 
     Public Sub ReadGguf(ByVal path As String, ByRef info As GgufInfo)
+        Dim unused As LlamaModel
+        OpenGguf path, info, unused, False
+    End Sub
+
+    Public Sub LoadStoriesGguf(ByVal path As String, ByRef model As LlamaModel)
+        Dim info As GgufInfo
+        OpenGguf path, info, model, True
+    End Sub
+
+    Private Sub OpenGguf(ByVal path As String, ByRef info As GgufInfo, ByRef model As LlamaModel, ByVal loadWeights As Boolean)
         Dim source As GgufFile
         Dim parsed As GgufInfo
         On Error GoTo ReadFailed
@@ -108,7 +118,11 @@ Module Gguf
             parsed.Tensors(index).FileOffset = parsed.DataOffset + relative
         Next
 
-        info = parsed
+        If loadWeights Then
+            ReadStoriesWeights source, parsed, model
+        Else
+            info = parsed
+        End If
         CloseHandle source.Handle
         Exit Sub
 
@@ -117,6 +131,78 @@ ReadFailed:
         If source.Handle <> 0 And source.Handle <> -1 Then CloseHandle source.Handle
         Err.Raise 5, "ReadGguf", path & " | byte " & source.Position & " | " & description
     End Sub
+
+    Private Sub ExpectMeta(ByRef info As GgufInfo, ByVal key As String, ByVal kind As Long, ByVal expected As String)
+        Dim matches As Long, i As Long
+        For i = 0 To info.MetadataCount - 1
+            If info.Metadata(i).Key = key Then
+                matches = matches + 1
+                If info.Metadata(i).TypeCode <> kind Or info.Metadata(i).ValueText <> expected Then Err.Raise 5, , "Metadato incompatible: " & key
+            End If
+        Next
+        If matches <> 1 Then Err.Raise 5, , "Metadato ausente o duplicado: " & key
+    End Sub
+
+    ' Perfil deliberadamente limitado al GGUF Stories260K auditado.
+    Private Sub ReadStoriesWeights(ByRef source As GgufFile, ByRef info As GgufInfo, ByRef model As LlamaModel)
+        ExpectMeta info, "general.architecture", MetaString, "llama"
+        ExpectMeta info, "llama.embedding_length", MetaUInt32, "64"
+        ExpectMeta info, "llama.feed_forward_length", MetaUInt32, "172"
+        ExpectMeta info, "llama.block_count", MetaUInt32, "5"
+        ExpectMeta info, "llama.attention.head_count", MetaUInt32, "8"
+        ExpectMeta info, "llama.attention.head_count_kv", MetaUInt32, "4"
+        ExpectMeta info, "llama.rope.dimension_count", MetaUInt32, "8"
+        ExpectMeta info, "llama.context_length", MetaUInt32, "128"
+        ExpectMeta info, "llama.attention.layer_norm_rms_epsilon", MetaFloat32, CStr(0.00001!)
+        ExpectMeta info, "tokenizer.ggml.tokens", MetaArray, "STRING[512]"
+        If info.TensorCount <> 48 Then Err.Raise 5, , "Stories260K necesita 48 tensores"
+        Dim cfg As LlamaConfig
+        cfg.Width = 64: cfg.HiddenWidth = 172: cfg.LayerCount = 5
+        cfg.HeadCount = 8: cfg.KeyHeadCount = 4: cfg.HeadWidth = 8: cfg.KeyWidth = 32
+        cfg.VocabularySize = 512: cfg.ContextLength = 128: cfg.NormEpsilon = 0.00001!
+        model.Config = cfg
+        Dim cursor As Long, w As Long = cfg.Width, h As Long = cfg.HiddenWidth, k As Long = cfg.KeyWidth
+        Dim total As Long = 2 * w * cfg.VocabularySize + w + cfg.LayerCount * (2 * w + 2 * w * w + 2 * w * k + 3 * w * h)
+        ReDim model.Data(0 To total - 1)
+        model.Embedding = LoadGroup(source, info, model, cursor, "token_embd", w, cfg.VocabularySize, 1)
+        model.FinalNorm = LoadGroup(source, info, model, cursor, "output_norm", w, 0, 1)
+        model.Classifier = LoadGroup(source, info, model, cursor, "output", w, cfg.VocabularySize, 1)
+        model.AttentionNorm = LoadGroup(source, info, model, cursor, "attn_norm", w, 0, cfg.LayerCount)
+        model.Query = LoadGroup(source, info, model, cursor, "attn_q", w, w, cfg.LayerCount)
+        model.Key = LoadGroup(source, info, model, cursor, "attn_k", w, k, cfg.LayerCount)
+        model.Value = LoadGroup(source, info, model, cursor, "attn_v", w, k, cfg.LayerCount)
+        model.AttentionOutput = LoadGroup(source, info, model, cursor, "attn_output", w, w, cfg.LayerCount)
+        model.FeedForwardNorm = LoadGroup(source, info, model, cursor, "ffn_norm", w, 0, cfg.LayerCount)
+        model.Gate = LoadGroup(source, info, model, cursor, "ffn_gate", w, h, cfg.LayerCount)
+        model.Down = LoadGroup(source, info, model, cursor, "ffn_down", h, w, cfg.LayerCount)
+        model.Up = LoadGroup(source, info, model, cursor, "ffn_up", w, h, cfg.LayerCount)
+    End Sub
+
+    Private Function LoadGroup(ByRef source As GgufFile, ByRef info As GgufInfo, ByRef model As LlamaModel, ByRef cursor As Long, ByVal stem As String, ByVal cols As Long, ByVal rows As Long, ByVal layers As Long) As Long
+        LoadGroup = cursor
+        Dim elements As Long = cols, rank As Long = 1
+        If rows > 0 Then
+            elements = cols * rows
+            rank = 2
+        End If
+        Dim layer As Long, i As Long
+        For layer = 0 To layers - 1
+            Dim name As String = stem & ".weight"
+            If layers > 1 Then name = "blk." & layer & "." & name
+            For i = 0 To info.TensorCount - 1
+                If info.Tensors(i).Name = name Then Exit For
+            Next
+            If i = info.TensorCount Then Err.Raise 5, , "Falta tensor: " & name
+            With info.Tensors(i)
+                If .TypeCode <> 0 Or .Rank <> rank Or .Dimensions(0) <> cols Or .Dimensions(1) <> rows Then Err.Raise 5, , "Tipo o forma incompatible: " & name
+                Dim start As LongLong = .FileOffset
+            End With
+            If SetFilePointerEx(source.Handle, start, source.Position, 0) = 0 Then Err.Raise 5, , "No se pudo buscar: " & name
+            If elements > UBound(model.Data) + 1 - cursor Then Err.Raise 5, , "Grupo fuera de memoria: " & name
+            ReadBytes source, VarPtr(model.Data(cursor)), 4 * elements
+            cursor = cursor + elements
+        Next
+    End Function
 
     Private Sub ReadMetadata(ByRef source As GgufFile, ByRef entry As GgufMetadata, ByRef alignment As LongLong)
         entry.Key = ReadString(source, 65535)

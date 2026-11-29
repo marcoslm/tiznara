@@ -13,6 +13,7 @@ if (-not (Test-Path -LiteralPath $fixture -PathType Leaf)) {
 
 $checks = @(
     @{ Arguments = @('--test'); Expected = @('OK | 4096 logits') }
+    @{ Arguments = @('--test-gguf', $fixture); Expected = @('Stories260K GGUF F32 | contexto 128', 'OK | 4096 logits') }
     @{ Arguments = @('--test-cero'); Expected = @('OK | 16384 logits') }
     @{
         Arguments = @('--gguf', $fixture)

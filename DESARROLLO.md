@@ -2,7 +2,7 @@
 
 ## Estado y siguiente hito
 
-Verificado en Windows x64 con twinBASIC beta 1049 el 29 de noviembre de 2026. Se importó `src` y un EXE nuevo compilado en una carpeta temporal pasó las tres comprobaciones. El EXE publicado en `Build/` es anterior a esa compilación. [Procedimiento](docs/COMPILAR.md)
+Verificado en Windows x64 con twinBASIC beta 1049 el 29 de noviembre de 2026. Se importó `src` y un EXE nuevo compilado en una carpeta temporal pasó las cuatro comprobaciones antes de actualizar los artefactos locales. [Procedimiento](docs/COMPILAR.md)
 
 | Modelo | Checkpoint y vocabulario | Modelo y prueba de logits |
 | --- | --- | --- |
@@ -13,7 +13,8 @@ Verificado en Windows x64 con twinBASIC beta 1049 el 29 de noviembre de 2026. Se
 - `models/stories260K.gguf` es el archivo público de prueba de ggml-org, revisión `6e091d8`, de 1.185.376 bytes. Se cotejaron los 19 metadatos y los 48 tensores con `GGUFReader` de llama.cpp. Su sección de datos empieza en el byte `14176`, con alineación de 32 bytes. `token_embd.weight` tiene forma `[64 x 512]`, tipo `F32 (0)` y desplazamiento relativo cero. Se verificaron además archivos sintéticos v2 y v3 con tipos F16 y Q4_0, alineación de 64 bytes, y casos de cabeceras truncadas y desplazamientos inválidos. [Archivo de prueba](https://huggingface.co/ggml-org/tiny-llamas/blob/6e091d8/stories260K.gguf) · [Lector de referencia](https://github.com/ggml-org/llama.cpp/blob/master/gguf-py/gguf/gguf_reader.py)
 - **Decisión: Stories260K, arquitectura Llama, pesos F32.** Ejecuta `python tools/verificar_mapeo_stories.py` con el EXE local y los dos modelos de prueba. La [auditoría](tools/verificar_mapeo_stories.py) compara las formas y los bytes de los 48 tensores del GGUF con los grupos del checkpoint v0. Coinciden todos, incluidas Q y K de las cinco capas. En este archivo no hay que transponer matrices ni permutar filas para el RoPE de pares consecutivos de `Forward`. En términos de GGML, `ne[0]` es la dimensión contigua: en `MatVec` corresponde al número de columnas, no al de filas.
 - **Diferencias de representación:** `output.weight` es explícito en GGUF e idéntico al embedding que el checkpoint reutiliza como clasificador. El GGUF declara contexto 128, no 512 como el checkpoint: el cargador debe respetar 128. Las dos tablas RoPE históricas del checkpoint no hacen falta; `Forward` calcula los ángulos.
-- **Siguiente hito:** cargar directamente los F32 de este GGUF en `LlamaModel.Data`, agrupándolos por función y capa según el [layout del motor](src/Sources/Checkpoint.twin#L84-L101). Mantener `--gguf` como inspector y probar la carga con los mismos IDs de referencia, sin cambiar el tokenizador. Aceptación: 4.096 logits dentro de `0.0002` y mismo ganador en las ocho posiciones, además de mantener las tres comprobaciones actuales. El cotejo de bytes ya pasa; aún no es una prueba de inferencia GGUF.
+- **Inferencia directa comprobada:** `--test-gguf` lee los 48 tensores F32 por nombre desde el mismo archivo abierto, los agrupa por función y capa en `LlamaModel.Data` y ejecuta `Forward` sin archivo de checkpoint v0 ni vocabulario externo. Con solo el GGUF y la referencia externa: 4.096 logits, error máximo 8,106232 × 10⁻⁶, ocho ganadores correctos. Una copia truncada, un descriptor F16 y un clasificador puesto a cero fallaron con código 1 por lectura, tipo y diferencia numérica, respectivamente. `--gguf` sigue siendo solo inspección.
+- **Siguiente hito propuesto:** conectar este modelo a la consola de generación y comparar IDs y texto con la ruta v0 para el mismo prompt. Como primer paso se puede reutilizar `tok512.bin`; leer el vocabulario embebido y admitir otras arquitecturas o tipos de peso son ampliaciones distintas.
 
 ## Mapa de archivos
 

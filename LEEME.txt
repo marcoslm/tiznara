@@ -26,8 +26,14 @@ Prueba numérica
 
 /prueba comprueba el modelo activo. Desde la terminal, usa --test para
 Stories260K o --test-cero para Cero. Las pruebas terminan con «OK» y el
-total de logits comparados. Para ejecutar ambas y comprobar el GGUF local,
-ejecuta .\tools\verificar.ps1 desde la raíz.
+total de logits comparados. --test-gguf carga los pesos directamente del
+Stories260K F32 local y compara los mismos 4.096 logits que --test, sin
+necesitar el checkpoint v0 ni el tokenizador. Puedes pasar una ruta:
+
+  .\Build\Tiznara_win64.exe --test-gguf models\stories260K.gguf
+
+Para ejecutar las tres pruebas numéricas y el inspector GGUF, ejecuta
+.\tools\verificar.ps1 desde la raíz.
 
 Inspección de GGUF
 

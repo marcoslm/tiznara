@@ -5,6 +5,10 @@ Module MainModule
     Public Sub Main()
         Dim rawArgs As String = Trim$(Command$())
         Dim args As String = LCase$(rawArgs)
+        If args = "--test-gguf" Or Left$(args, 12) = "--test-gguf " Then
+            TestStoriesGguf Trim$(Mid$(rawArgs, 12))
+            Exit Sub
+        End If
         If args = "--gguf" Or Left$(args, 7) = "--gguf " Then
             InspectGguf Trim$(Mid$(rawArgs, 7))
             Exit Sub
@@ -19,6 +23,22 @@ Module MainModule
         Else
             RunConsole active
         End If
+    End Sub
+
+    Private Sub TestStoriesGguf(ByVal path As String)
+        On Error GoTo TestFailed
+        Dim root As String = App.Path
+        If Len(Dir$(root & "\reference\stories260K-logits.bin")) = 0 Then root = root & "\.."
+        If Len(path) = 0 Then path = root & "\models\stories260K.gguf"
+        If Len(path) >= 2 And Left$(path, 1) = """" And Right$(path, 1) = """" Then path = Mid$(path, 2, Len(path) - 2)
+        Dim model As LlamaModel
+        LoadStoriesGguf path, model
+        PrintLine "Stories260K GGUF F32 | contexto " & model.Config.ContextLength
+        VerifyLogits model, root & "\reference\stories260K-logits.bin"
+        Exit Sub
+TestFailed:
+        PrintLine "Error en prueba GGUF | " & Err.Description
+        If Not App.IsInIDE Then ExitProcess 1
     End Sub
 
     Private Sub InspectGguf(ByVal path As String)

@@ -8,7 +8,7 @@ Necesitas twinBASIC, con `twinBASIC.exe` y `bin\twinBASIC_win32.exe`, y los [mod
 2. Selecciona **win64** y pulsa **Build**. Se generará `Build\Tiznara_win64.exe`.
 3. Desde la raíz, ejecuta `.\tools\verificar.ps1`.
 
-El verificador comprueba los logits de Stories260K y Cero y la lectura del GGUF de prueba. Para generar texto, consulta la [guía de uso](../LEEME.txt).
+El verificador compara los logits de Stories260K desde el checkpoint v0 y desde GGUF, los de Cero desde v0 y la salida del inspector GGUF. Para generar texto, consulta la [guía de uso](../LEEME.txt).
 
 ## Desde PowerShell
 
@@ -64,7 +64,7 @@ Copy-Item -LiteralPath .\models,.\reference -Destination $stage -Recurse
 .\tools\verificar.ps1 -Executable $exe
 ```
 
-Si pasan las tres comprobaciones, copia el proyecto y el EXE a sus ubicaciones habituales. Antes de reemplazar el proyecto, guarda aparte cualquier cambio pendiente en el IDE.
+Si pasan las cuatro comprobaciones, copia el proyecto y el EXE a sus ubicaciones habituales. Antes de reemplazar el proyecto, guarda aparte cualquier cambio pendiente en el IDE.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
