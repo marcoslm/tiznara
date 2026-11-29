@@ -2,7 +2,7 @@
 
 ## Estado y siguiente hito
 
-Verificado en Windows x64 con twinBASIC beta 1049 el 29 de noviembre de 2026. Se importó `src` y un EXE nuevo compilado en una carpeta temporal pasó las cuatro comprobaciones antes de actualizar los artefactos locales. [Procedimiento](docs/COMPILAR.md)
+Verificado en Windows x64 con twinBASIC beta 1049 el 29 de noviembre de 2026. Se importó `src` y un EXE nuevo compilado en una carpeta temporal pasó las cuatro comprobaciones del motor y la paridad de generación en consola antes de actualizar los artefactos locales. [Procedimiento](docs/COMPILAR.md)
 
 | Modelo | Checkpoint y vocabulario | Modelo y prueba de logits |
 | --- | --- | --- |
@@ -14,7 +14,8 @@ Verificado en Windows x64 con twinBASIC beta 1049 el 29 de noviembre de 2026. Se
 - **Decisión: Stories260K, arquitectura Llama, pesos F32.** Ejecuta `python tools/verificar_mapeo_stories.py` con el EXE local y los dos modelos de prueba. La [auditoría](tools/verificar_mapeo_stories.py) compara las formas y los bytes de los 48 tensores del GGUF con los grupos del checkpoint v0. Coinciden todos, incluidas Q y K de las cinco capas. En este archivo no hay que transponer matrices ni permutar filas para el RoPE de pares consecutivos de `Forward`. En términos de GGML, `ne[0]` es la dimensión contigua: en `MatVec` corresponde al número de columnas, no al de filas.
 - **Diferencias de representación:** `output.weight` es explícito en GGUF e idéntico al embedding que el checkpoint reutiliza como clasificador. El GGUF declara contexto 128, no 512 como el checkpoint: el cargador debe respetar 128. Las dos tablas RoPE históricas del checkpoint no hacen falta; `Forward` calcula los ángulos.
 - **Inferencia directa comprobada:** `--test-gguf` lee los 48 tensores F32 por nombre desde el mismo archivo abierto, los agrupa por función y capa en `LlamaModel.Data` y ejecuta `Forward` sin archivo de checkpoint v0 ni vocabulario externo. Con solo el GGUF y la referencia externa: 4.096 logits, error máximo 8,106232 × 10⁻⁶, ocho ganadores correctos. Una copia truncada, un descriptor F16 y un clasificador puesto a cero fallaron con código 1 por lectura, tipo y diferencia numérica, respectivamente. `--gguf` sigue siendo solo inspección.
-- **Siguiente hito propuesto:** conectar este modelo a la consola de generación y comparar IDs y texto con la ruta v0 para el mismo prompt. Como primer paso se puede reutilizar `tok512.bin`; leer el vocabulario embebido y admitir otras arquitecturas o tipos de peso son ampliaciones distintas.
+- **Consola GGUF comprobada:** `--stories-gguf` y `/modelo stories-gguf` seleccionan estos pesos y reutilizan `tok512.bin`. Con «Once upon a time», la ruta v0 y las dos formas de seleccionar GGUF producen los mismos cinco IDs de entrada, los mismos 64 IDs generados y el mismo texto completo. Se comprobó además que con solo el GGUF y el vocabulario externo se rechaza una entrada de 128 IDs y el siguiente prompt genera texto normalmente.
+- **Siguiente hito propuesto:** comparar el vocabulario embebido (piezas, puntuaciones, tipos e IDs especiales) con el externo y usarlo sin cambiar la tokenización ni la continuación de referencia. No se ha ampliado el soporte a otros modelos ni a pesos cuantizados.
 
 ## Mapa de archivos
 

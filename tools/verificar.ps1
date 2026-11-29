@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string] $Executable = (Join-Path $PSScriptRoot '..\Build\Tiznara_win64.exe')
 )
 
@@ -39,4 +39,28 @@ foreach ($check in $checks) {
         }
         $matchingLines | ForEach-Object { $_.Line }
     }
+}
+
+# Usar la consola real: incluye tokenización, elección greedy y decodificación.
+function Get-StoryContinuation([string[]] $options, [string[]] $commands, [string] $titlePattern) {
+    $lines = $commands | & $exe @options
+    if ($LASTEXITCODE -ne 0) { throw "La consola terminó con código $LASTEXITCODE" }
+    $text = $lines -join "`n"
+    if ($text -cnotmatch $titlePattern) { throw "No se seleccionó el modelo esperado: $text" }
+    $pattern = '(?ms)^> IDs de entrada  1 403 407 261 378\nIDs generados   (?<ids>\d+(?: \d+){63})\nContinuación\n(?<story>.+?)\n\n> \z'
+    if ($text -cnotmatch $pattern) { throw "Generación incompleta: $text" }
+    return ($Matches.ids + "`n" + $Matches.story)
+}
+
+$previousEncoding = [Console]::OutputEncoding
+try {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    $promptLines = @('Once upon a time', '/salir')
+    $baseline = Get-StoryContinuation @() $promptLines '^Stories260K \(inglés\)'
+    $gguf = Get-StoryContinuation @('--stories-gguf') $promptLines '^Stories260K GGUF F32'
+    $switch = Get-StoryContinuation @() (@('/modelo stories-gguf') + $promptLines) '(?m)^> Stories260K GGUF F32'
+    if ($baseline -cne $gguf -or $baseline -cne $switch) { throw 'Los IDs o el texto generado difieren entre v0 y GGUF' }
+    'OK | consola v0/GGUF | 5 IDs de entrada, 64 IDs generados y texto idénticos'
+} finally {
+    [Console]::OutputEncoding = $previousEncoding
 }

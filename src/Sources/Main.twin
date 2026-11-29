@@ -15,6 +15,7 @@ Module MainModule
         End If
         Dim name As String = "stories"
         If args = "--cero" Or args = "--test-cero" Then name = "cero"
+        If args = "--stories-gguf" Then name = "stories-gguf"
         Dim active As ModelSession
         OpenModel name, active
         DescribeModel active

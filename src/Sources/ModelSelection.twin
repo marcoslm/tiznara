@@ -13,10 +13,15 @@ Module ModelSelection
         Dim candidate As ModelSession
         Dim root As String = ProjectDirectory()
         Select Case name
-            Case "stories"
-                LoadCheckpoint root & "\models\stories260K.bin", candidate.Model
+            Case "stories", "stories-gguf"
+                If name = "stories-gguf" Then
+                    LoadStoriesGguf root & "\models\stories260K.gguf", candidate.Model
+                    candidate.Title = "Stories260K GGUF F32 (inglés)"
+                Else
+                    LoadCheckpoint root & "\models\stories260K.bin", candidate.Model
+                    candidate.Title = "Stories260K (inglés)"
+                End If
                 LoadVocabulary root & "\models\tok512.bin", candidate.Model.Config.VocabularySize, candidate.Vocab
-                candidate.Title = "Stories260K (inglés)"
                 candidate.ReferencePath = root & "\reference\stories260K-logits.bin"
             Case "cero"
                 LoadCheckpoint root & "\models\cero-micro-es.bin", candidate.Model
@@ -25,7 +30,7 @@ Module ModelSelection
                 candidate.Title = "cero-micro-es (español)"
                 candidate.ReferencePath = root & "\reference\cero-micro-logits.bin"
             Case Else
-                Err.Raise 5, "OpenModel", "Modelos disponibles: cero y stories."
+                Err.Raise 5, "OpenModel", "Modelos disponibles: cero, stories y stories-gguf."
         End Select
         active = candidate
     End Sub
@@ -37,7 +42,7 @@ Module ModelSelection
 
     Private Function ProjectDirectory() As String
         ProjectDirectory = App.Path
-        If Len(Dir$(ProjectDirectory & "\models\stories260K.bin")) = 0 Then ProjectDirectory = ProjectDirectory & "\.."
+        If Len(Dir$(ProjectDirectory & "\models", vbDirectory)) = 0 Then ProjectDirectory = ProjectDirectory & "\.."
     End Function
 
 End Module

@@ -4,7 +4,7 @@ Module Generation
 
     Public Sub RunConsole(ByRef active As ModelSession)
         PrintLine "Escribe el inicio de un cuento y pulsa Intro."
-        PrintLine "Modelos con /modelo cero (español) y /modelo stories (inglés)."
+        PrintLine "Usa /modelo cero (español), /modelo stories o /modelo stories-gguf (inglés)."
         PrintLine "También puedes usar /ids, /prueba o /salir. Intro solo empieza un cuento."
         Dim line As String
         Do

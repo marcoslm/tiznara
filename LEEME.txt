@@ -5,7 +5,11 @@ cuánto puede aprender un modelo de lenguaje pequeño. Stories260K es un modelo
 entrenado por Andrej Karpathy con esos cuentos. Su checkpoint FP32 pesa poco más de 1 MB.
 
 Con /modelo cero puedes continuar «Había una vez» con cero-micro-es base,
-de Jhoni Cerón. /modelo stories vuelve al inglés. --cero inicia con Cero.
+de Jhoni Cerón. /modelo stories vuelve al checkpoint inglés. --cero inicia con Cero.
+Para generar desde el Stories260K GGUF F32, usa /modelo stories-gguf o inicia
+la consola directamente con .\Build\Tiznara_win64.exe --stories-gguf.
+Necesita models\stories260K.gguf y models\tok512.bin; no lee el vocabulario
+embebido. Su contexto es de 128 tokens, incluidas entrada y continuación.
 
 Abre Build\Tiznara_win64.exe. Escribe el inicio de un cuento en
 inglés y pulsa Intro. Por ejemplo, escribe «Once upon a time». La consola
@@ -32,7 +36,7 @@ necesitar el checkpoint v0 ni el tokenizador. Puedes pasar una ruta:
 
   .\Build\Tiznara_win64.exe --test-gguf models\stories260K.gguf
 
-Para ejecutar las tres pruebas numéricas y el inspector GGUF, ejecuta
+Para verificar logits, inspector y paridad de generación en consola, ejecuta
 .\tools\verificar.ps1 desde la raíz.
 
 Inspección de GGUF
