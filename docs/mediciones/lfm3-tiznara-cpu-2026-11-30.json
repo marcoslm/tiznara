@@ -1,0 +1,102 @@
+{
+  "date": "2026-11-30T15:02:06.607740+01:00",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "processor": "AMD64 Family 23 Model 113 Stepping 0, AuthenticAMD",
+  "twinbasic": "0.15.1050",
+  "exe_sha256": "c52759382e0a979220d75f1dd33e9e2f7440c6d7f8c2ed07694ede4cd8e3f1df",
+  "model_sha256": "a1b6f16392ee422327ba852945195320f3ef449e9f1ef9c057a20dc6936559de",
+  "prompt_ids": [
+    124894,
+    13641,
+    3879,
+    267,
+    893
+  ],
+  "context": 128,
+  "generated": 3,
+  "samples": [
+    {
+      "load_seconds": 20.3121273,
+      "prompt_tokens_per_second": 0.018017591504293363,
+      "decode_tokens_per_second": 0.016810428569243335,
+      "load_peak_bytes": 1947877376,
+      "inference_peak_bytes": 1954754560,
+      "load": {
+        "clock_hz": 10000000,
+        "load_ticks": 203121273,
+        "baseline_peak": 3080192,
+        "load_peak": 1947877376,
+        "ctx": 128
+      },
+      "inference": {
+        "mode": "ids",
+        "prompt_tokens": 5,
+        "generated": 3,
+        "decode_steps": 2,
+        "tokenize_ticks": 118,
+        "setup_ticks": 8113,
+        "prompt_ticks": 2775065690,
+        "decode_ticks": 1189737663,
+        "inference_peak": 1954754560
+      }
+    },
+    {
+      "load_seconds": 20.8002125,
+      "prompt_tokens_per_second": 0.017864595877219853,
+      "decode_tokens_per_second": 0.016811688098856706,
+      "load_peak_bytes": 1947848704,
+      "inference_peak_bytes": 1954705408,
+      "load": {
+        "clock_hz": 10000000,
+        "load_ticks": 208002125,
+        "baseline_peak": 3051520,
+        "load_peak": 1947848704,
+        "ctx": 128
+      },
+      "inference": {
+        "mode": "ids",
+        "prompt_tokens": 5,
+        "generated": 3,
+        "decode_steps": 2,
+        "tokenize_ticks": 101,
+        "setup_ticks": 7918,
+        "prompt_ticks": 2798831854,
+        "decode_ticks": 1189648528,
+        "inference_peak": 1954705408
+      }
+    },
+    {
+      "load_seconds": 19.5553791,
+      "prompt_tokens_per_second": 0.017936587391433348,
+      "decode_tokens_per_second": 0.016898774203138386,
+      "load_peak_bytes": 1947934720,
+      "inference_peak_bytes": 1954783232,
+      "load": {
+        "clock_hz": 10000000,
+        "load_ticks": 195553791,
+        "baseline_peak": 3592192,
+        "load_peak": 1947934720,
+        "ctx": 128
+      },
+      "inference": {
+        "mode": "ids",
+        "prompt_tokens": 5,
+        "generated": 3,
+        "decode_steps": 2,
+        "tokenize_ticks": 96,
+        "setup_ticks": 7946,
+        "prompt_ticks": 2787598271,
+        "decode_ticks": 1183517796,
+        "inference_peak": 1954783232
+      }
+    }
+  ],
+  "median": {
+    "load_seconds": 20.3121273,
+    "prompt_tokens_per_second": 0.017936587391433348,
+    "decode_tokens_per_second": 0.016811688098856706,
+    "load_peak_bytes": 1947877376,
+    "inference_peak_bytes": 1954754560
+  },
+  "max_private_bytes": 1954783232
+}

@@ -1,0 +1,106 @@
+Module Lfm3Trace
+
+    Public Const Lfm3ReferencePositions As Long = 5
+    Public Const Lfm3TracePrefix As String = "model.layers.{}."
+
+    Public Type TraceRecord
+        Position As Long
+        Name As String
+        Values() As Single
+    End Type
+
+    Public Type DiffStats
+        Count As Long
+        Maximum As Double
+        SquaredError As Double
+        SquaredReference As Double
+    End Type
+
+    Public Sub CompareTrace(ByRef trace() As TraceRecord, ByVal pos As Long, ByVal name As String, ByRef actual() As Single, ByVal tolerance As Double, ByRef stats As DiffStats)
+        Dim expected() As Single
+        TraceValues trace, pos, name, expected
+        AssertVector name & " | posición " & pos, actual, expected, tolerance, stats
+    End Sub
+
+    Public Sub AssertVector(ByVal name As String, ByRef actual() As Single, ByRef expected() As Single, ByVal tolerance As Double, ByRef stats As DiffStats)
+        If UBound(actual) <> UBound(expected) Then Err.Raise 5, , "Longitud de activación inesperada: " & name
+        Dim i As Long, maxValue As Double, maxDiff As Double
+        For i = 0 To UBound(actual)
+            Dim e As Double = expected(i), diff As Double = Abs(CDbl(actual(i)) - e)
+            If Not (diff < 1E+30 And Abs(e) < 1E+30) Then Err.Raise 5, , "Activación no finita o fuera de rango: " & name
+            If diff > maxDiff Then maxDiff = diff
+            If Abs(e) > maxValue Then maxValue = Abs(e)
+            stats.SquaredError = stats.SquaredError + diff * diff
+            stats.SquaredReference = stats.SquaredReference + e * e
+        Next
+        stats.Count = stats.Count + UBound(actual) + 1
+        If stats.Maximum < maxDiff Then stats.Maximum = maxDiff
+        If tolerance >= 0# Then
+            If maxDiff > tolerance * (1# + maxValue) Then Err.Raise 5, , "Diferencia " & name & " | max " & maxDiff & " | escala " & maxValue
+        End If
+    End Sub
+
+    Public Sub PrintDiff(ByVal label As String, ByRef stats As DiffStats)
+        PrintLine label & " | max " & stats.Maximum & " | RMS " & Sqr(stats.SquaredError / stats.Count) & " | NRMS " & Sqr(stats.SquaredError / stats.SquaredReference)
+    End Sub
+
+    Public Sub TraceValues(ByRef trace() As TraceRecord, ByVal pos As Long, ByVal name As String, ByRef values() As Single)
+        Dim i As Long, found As Long = -1
+        For i = 0 To UBound(trace)
+            If trace(i).Position = pos And trace(i).Name = name Then
+                If found >= 0 Then Err.Raise 5, , "Activación repetida: " & name
+                found = i
+            End If
+        Next
+        If found < 0 Then Err.Raise 5, , "Falta activación: " & name & " | posición " & pos
+        values = trace(found).Values
+    End Sub
+
+    Public Sub ReadTrace(ByVal fileName As String, ByVal recordCount As Long, ByRef trace() As TraceRecord)
+        Dim relative As String = "\reference\lfm3\" & fileName
+        Dim path As String = App.Path & relative
+        If Len(Dir$(path)) = 0 Then path = App.Path & "\.." & relative
+        Dim fileNumber As Long = FreeFile(), fileOpen As Boolean
+        On Error GoTo Failed
+        Open path For Binary Access Read Lock Write As #fileNumber
+        fileOpen = True
+        Dim fileBytes As Long = LOF(fileNumber)
+        Dim magic As Long, version As Long
+        If fileBytes < 8 Or fileBytes > 10485760 Then Err.Raise 5, , "Tamaño de traza inválido"
+        Get #fileNumber, , magic
+        Get #fileNumber, , version
+        If magic <> &H544D464C Or version <> 1 Then Err.Raise 5, , "Cabecera de traza inválida"
+        ReDim trace(0 To recordCount - 1)
+        Dim bytes() As Byte, i As Long, j As Long
+        For i = 0 To recordCount - 1
+            If fileBytes - Seek(fileNumber) + 1 < 24 Then Err.Raise 5, , "Registro de traza truncado"
+            Dim pos As Long, count As Long
+            Get #fileNumber, , pos
+            Get #fileNumber, , count
+            If pos < 0 Or pos >= Lfm3ReferencePositions Or count < 1 Or count > 128 Then Err.Raise 5, , "Descriptor de activación inválido"
+            If fileBytes - Seek(fileNumber) + 1 < count + 16 Then Err.Raise 5, , "Nombre o forma de activación truncados"
+            ReDim bytes(0 To count - 1)
+            Get #fileNumber, , bytes
+            trace(i).Position = pos
+            trace(i).Name = ByteString(bytes)
+            Dim size As Long = 1
+            For j = 0 To 3
+                Dim axis As Long
+                Get #fileNumber, , axis
+                If axis < 1 Or axis > 16384 \ size Then Err.Raise 5, , "Forma de activación inválida"
+                size = size * axis
+            Next
+            If fileBytes - Seek(fileNumber) + 1 < 4 * size Then Err.Raise 5, , "Datos de activación truncados"
+            ReDim trace(i).Values(0 To size - 1)
+            Get #fileNumber, , trace(i).Values
+        Next
+        If Seek(fileNumber) <> fileBytes + 1 Then Err.Raise 5, , "Datos al final de la traza"
+        Close #fileNumber
+        Exit Sub
+Failed:
+        Dim description As String = Err.Description
+        If fileOpen Then Close #fileNumber
+        Err.Raise 5, , fileName & " | " & description
+    End Sub
+
+End Module

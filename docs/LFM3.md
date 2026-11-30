@@ -85,4 +85,68 @@ Para Tiznara se mantiene una sola secuencia, lote 1, CPU, texto y contexto efect
 2. **Tres operadores:** usar capa 0 para inicialización, desplazamiento y reinicio del estado; 2 y 4 para Q/K normalizados, rotación, compuertas y salidas. Probar aparte un historial de atención sintético en 255/256: con consulta 256, clave 0 fuera de ventana y clave 1 dentro; en global, ambas quedan disponibles. Usar `l_out-N` para localizar la primera divergencia y distinguir diferencia de aritmética de fallo de disposición.
 3. **Texto extremo a extremo:** cotejar primero los IDs fijos y logits. Luego verificar los casos de tokenizador y el prompt de chat con y sin interpretación de especiales, los IDs de fin y los primeros tokens greedy. Medir el pico real antes de ampliar el contexto.
 
-Todavía no se añadió inferencia LFM3 a Tiznara.
+### Primer incremento del hito 6: Q6_K
+
+`--test-q6k-blocks` compara los 768 pesos del fixture con GGML, sin necesitar el modelo completo. El [desempaquetador](../src/Sources/Gguf.twin) separa los cuatro grupos de 32 de cada mitad del bloque: el mismo byte `qh` proporciona dos bits para cada grupo. Usa división entera y máscaras en lugar de desplazamientos de C++, y convierte cada subescala `Byte` mayor o igual que 128 a su `int8_t` equivalente restando 256. Calcula `d × subescala` antes de multiplicar por `(q6 − 32)`, como GGML. Los tres bloques coinciden exactamente; un archivo truncado, una firma incorrecta, escalas F16 infinitas/NaN y un peso de referencia alterado se rechazan con código 1.
+
+`--test-q6k-rows` amplía la prueba a las filas contiguas 124893 y 124894 (BOS). [El fixture Q6RR](../reference/lfm3/lfm3-q4_0-q6_k-rows.bin) tiene firma `Q6RR`, versión, primera fila, número de filas y ancho (cuatro `uint32`), luego 3.360 bytes Q6_K y 4.096 `Single` de GGML, todo little-endian. SHA-256 `46a02b687142011d49a3cd270ae2a06754ade4bea36e74bc2d34eb5420ab3e1c`. Para regenerar solo este archivo, ejecuta `lfm3_reference --q6k-rows modelo.gguf salida.bin` con el GGUF fijado. El verificador Python coteja los bytes comprimidos con el GGUF y los 4.096 pesos con `gguf-py`.
+
+La prueba de twinBASIC desembala los ocho bloques por fila directamente a un tramo de la reserva `Single`, con un centinela en cada extremo. `ReadEmbeddingRow` y `MatVec` usan el mismo desplazamiento: obtienen 4.096 pesos y dos productos escalares idénticos a los calculados con las filas desempaquetadas de GGML.
+
+### Carga residente del GGUF completo
+
+`--test-lfm3-load [archivo.gguf]` lee el GGUF de texto auditado y coteja esas dos filas en el embedding cargado. A diferencia del inspector, verifica la arquitectura, los patrones de capa, nombres, formas, tipos y rangos (incluido solapamiento) antes de reservar pesos. Usa los offsets de los descriptores que leyó del mismo archivo abierto. No eleva los límites de Stories; LFM3 requiere x64 y 6 GiB disponibles tanto de RAM como de margen de compromiso.
+
+En GGML los tipos de cada tensor y sus tamaños de bloque definen cómo leerlo. Aquí las 153 matrices Q4_0 se leen directamente a un almacén de bytes compacto; los 133 tensores F32 y el único embedding Q6_K comparten un almacén `Single`. Este último se expande por lotes de 64 filas, con un búfer Q6_K de 107.520 bytes, sin conservar otra copia del embedding. Los dos usos (consulta y clasificación) se representan con un único desplazamiento en el modelo.
+
+En Windows x64 con twinBASIC beta 1050, la carga validó los 287 tensores y reprodujo exactamente 4.096 pesos de GGML. Las reservas suman **1.874.904.320 bytes** y el pico privado observado durante la carga fue **1,752 GiB**, por debajo de 2,5 GiB. Esta cifra no incluye inferencia ni tokenizador. Ejecuta `python tools/verificar_lfm3_carga.py [EXE]` para verificar la carga, el pico de memoria y los casos incompatibles.
+
+### Primera capa: convolución causal
+
+`--test-lfm3-conv [archivo.gguf]` ejecuta la **capa 0**, no el modelo entero. El [motor de convolución](../src/Sources/Lfm3Forward.twin) traduce el `concat` de GGML en un recorrido por seis valores anteriores y el `B×X` actual de cada canal. Calcula los siete taps de más antiguo a más reciente, multiplica por `C` y desplaza los seis `Single` persistentes sin materializar un tensor concatenado. Después de la proyección, las dos normas posteriores actúan sobre la rama antes de cada suma residual; esa parte se comparte con los bloques de atención.
+
+- Con los B, C y X de la traza cuantizada, las ventanas de los cinco tokens coinciden exactamente con llama.cpp y el filtro aislado tiene error máximo **0**. La prueba sintética de nueve pasos llena la ventana, verifica el descarte de las muestras antiguas y comprueba que no se mezclen canales. Reiniciar y repetir el primer token reproduce el residual inicial exactamente.
+- La [traza F32](../reference/lfm3/lfm3-layer0-f32-states.bin) guarda nueve nodos por posición, con los mismos pesos desempaquetados mediante `gguf-py`. Frente a ella, los 10.240 valores de `l_out-0` tienen error máximo **9,53674 × 10⁻⁷**, RMS **4,13593 × 10⁻⁸**, NRMS **1,55002 × 10⁻⁶**. Frente al kernel cuantizado de llama.cpp: máximo **0,00235313**, RMS **0,000261884**, NRMS **0,00981893**. La segunda diferencia incluye el redondeo de activaciones a Q8_0 del [producto Q4_0 × Q8_0 de GGML](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/ggml/src/ggml-cpu/ggml-cpu.c#L243-L249); no se usa como tolerancia para F32.
+- Para regenerar la traza, usa `python tools/referencia_lfm3_conv.py salida.bin` con el entorno Python de la auditoría (`numpy 2.5.5`, `gguf 0.19.0` y `OPENBLAS_NUM_THREADS=1`). SHA-256 observado en dos exportaciones: `e3928264a1793391730063653cc2e6c049519a819f2b07b5cfc05511d0ea3494`.
+
+### Capas 2 y 4: atención global y de ventana
+
+`--test-lfm3-attention [archivo.gguf]` ejecuta las capas 2 y 4 por separado. Usa en cada posición el residual anterior de llama.cpp como entrada, para que el error de otras capas no afecte a la comparación. El [operador twinBASIC](../src/Sources/Lfm3Attention.twin) aplica RMS a cada cabeza de Q y K, gira los pares `i, i+64` en NEOX y guarda K rotada y V en la caché. Agrupa cuatro consultas por cabeza KV y calcula softmax solo sobre posiciones visibles. Cada compuerta del grafo C++ se aplica como un único factor sigmoide compartido por los 128 canales de su cabeza antes de la proyección de salida.
+
+| Capa | Error máximo de RoPE con Q/K de llama.cpp | Máx. residual vs. NumPy F32 | RMS residual vs. NumPy F32 | NRMS residual vs. llama.cpp cuantizado |
+| --- | ---: | ---: | ---: | ---: |
+| 2 global | 1,073 × 10⁻⁶ | 7,153 × 10⁻⁷ | 3,750 × 10⁻⁸ | 0,006317 |
+| 4 ventana | 9,537 × 10⁻⁷ | 2,027 × 10⁻⁶ | 4,378 × 10⁻⁸ | 0,006867 |
+
+Una prueba sintética cruza posiciones 255, 256 y 257. En 256, la atención global ve las claves 0 y 1; la de ventana excluye la 0 y mantiene la 1. Ninguna lee el futuro. La prueba también distingue dos grupos KV; **el contexto productivo sigue limitado a 128**.
+
+La [traza NumPy F32](../reference/lfm3/lfm3-attention-f32-states.bin) contiene doce nodos por capa y posición. Se regeneró de forma idéntica con `python tools/referencia_lfm3_atencion.py salida.bin`, en el mismo entorno de la prueba de convolución y usando la traza cuantizada existente para las entradas. SHA-256: `532926f2d355567102406c0672c3ad23a8723f80776fcbf17719c91c700c3bbd`.
+
+### Recorrido completo con IDs fijos
+
+`--test-lfm3-forward [archivo.gguf]` ejecuta los IDs `124894 13641 3879 267 893` en una secuencia causal de contexto 128. El [recorrido twinBASIC](../src/Sources/Lfm3Forward.twin) asigna una ranura a cada capa de convolución o de atención en dos espacios de estado independientes. Reutiliza los temporales entre capas, aplica la norma final y usa la propia reserva del embedding para proyectar sobre 128.000 tokens. La traza de prueba copia los residuales; el recorrido normal puede omitir esa copia. Retiene el estado entre los cinco pasos y compara los 24 residuales y la norma final en cada posición.
+
+| Referencia (640.000 logits) | Máximo | RMS | NRMS | Ganadores |
+| --- | ---: | ---: | ---: | ---: |
+| NumPy, mismos pesos desempaquetados a F32 | 1,19209 × 10⁻⁴ | 1,75004 × 10⁻⁵ | 6,30410 × 10⁻⁶ | 5/5 |
+| llama.cpp, kernel cuantizado del GGUF | 0,579246 | 0,0768770 | 0,0276104 | 5/5 |
+
+Entre las dos referencias externas, sin intervención de twinBASIC, el máximo es `0,579226` y el RMS `0,0768772`; los mismos cinco IDs ganan. El máximo en los residuales y la norma final frente a F32 es `9,94205 × 10⁻⁵`. Pico privado de carga e inferencia del EXE x64: **1,763 GiB** (1.893.036.032 bytes), todavía sin tokenizador ni chat.
+
+Regenera [estados F32](../reference/lfm3/lfm3-f32-states.bin) y [logits F32](../reference/lfm3/lfm3-f32-logits.bin) con `python tools/referencia_lfm3_f32.py directorio_existente`, en el mismo entorno NumPy usado para las capas aisladas. Procesa un bloque a la vez y lee la proyección de salida por tramos de filas. SHA-256 de dos ejecuciones idénticas: `77dacd8e9f878055ae112ec2fc63aab2c25211a8466e38ae6236c34dc0881370` (estados), `b2179665c56d34dd923883ab355557e2868858f223df48b073ee1b74118b36d2` (logits).
+
+### Tokenizador lfm2 verificado
+
+[El tokenizador twinBASIC](../src/Sources/Lfm3Tokenizer.twin) lee los 128.000 tokens y 293.320 fusiones del GGUF y comprueba sus tipos, IDs especiales y opciones BOS/EOS. Traduce el pretokenizador `lfm2` de llama.cpp a un recorrido de puntos de código: contracciones, letras, grupos de uno a tres números, signos y saltos de línea. Usa las mismas [categorías Unicode](../src/Sources/Lfm3Unicode.twin), extraídas de la revisión de llama.cpp `17152752` con [el generador](../tools/generar_lfm3_unicode.py) y distribuidas con su [licencia MIT](../reference/lfm3/LICENSE-llama.cpp.txt).
+
+Dentro de cada segmento aplica el alfabeto byte→Unicode de GPT-2. Si el segmento completo tiene un ID, toma ese atajo. En caso contrario sustituye la cola C++ por un recorrido de parejas adyacentes: gana el menor rango y, en empate, la pareja a la izquierda. El índice usa pares de IDs en texto: la variante con claves numéricas de más de 32 bits ralentizaba la carga del diccionario. Al decodificar se juntan los bytes de las piezas antes de convertir a UTF-8, incluidos los emojis cuyos bytes caen en varios IDs. Los controles solo se interpretan si se solicitan; los tokens definidos por el modelo como `<think>` se reconocen siempre. No se insertan BOS ni EOS automáticamente.
+
+[El fixture de llama.cpp](../reference/lfm3/lfm3-tokenizer.tsv) contiene **108 casos**: entrada vacía, Unicode, espacios/CRLF, números, contracciones, controles, texto plano y chat ya formateado. Los IDs y los bytes de salida coinciden exactamente. Dos exportaciones dieron el mismo SHA-256 `1679e410cbef4e2290b676bd47223bbffd876f137e1e0c0ec68ec4c2aa56a29c`. Comprueba con `python tools/verificar_lfm3_tokenizer.py [EXE]`; añade `--regenerar-con ruta/lfm3_reference.exe --fixture salida.tsv` para escribir una copia nueva con el exportador auditado.
+
+### Consola de texto y chat
+
+`--lfm3 [archivo.gguf]` abre pesos y vocabulario en el mismo archivo. El [renderizador](../src/Sources/Lfm3Console.twin) implementa solo la rama de texto de la plantilla auditada: un mensaje de usuario, `tools=[]`, `enable_thinking=false`, `add_generation_prompt=true`. En `/chat` comprueba primero el SHA-256 `f45005c50cd2a97329722bf3a2dee9f16c04cdf825a589b280fb7e99e6827818` de la plantilla que leyó del GGUF. No ejecuta Jinja y rechaza marcadores especiales en el mensaje. La plantilla añade BOS, roles, LF y `<think></think>`; el modo de texto no los añade.
+
+Cada entrada tiene su propia secuencia y debe dejar al menos un lugar en el contexto de 128. Los tokens intermedios del prompt actualizan el estado sin calcular la proyección de salida; solo el último produce logits. Luego se elige el ID de mayor puntuación, se lo realimenta al motor y se detiene en 124900, 124895 o el límite de salida. Los IDs de fin no se imprimen como texto. Consulta los [comandos de usuario](../LEEME.txt).
+
+La prueba con **solo EXE y GGUF**, sin fixtures en la carpeta de ejecución, produjo la continuación de referencia `, in a small village, there lived` y sus ocho IDs desde la entrada explícita `124894 13641 3879 267 893`. `/chat Say only hello.` produjo `Hello.`, IDs `35808 22` y parada `124900`, con los 15 IDs de entrada exactos de llama.cpp. La entrada plana «Once upon a time» no añadió BOS; con `/tokens 1` produjo `20` (`,`). Se comprobaron los rechazos de 128 tokens de entrada, ID fuera del vocabulario, presupuesto cero y marcadores de plantilla en el mensaje. `python tools/verificar_lfm3_consola.py [EXE]` repite estas pruebas.

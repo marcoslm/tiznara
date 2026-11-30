@@ -36,7 +36,7 @@ Inicia con `--stories15m` o cambia con `/modelo stories15m`. La consola necesita
 
 Guarda [LFM3-1.7B-Q4_0.gguf](https://huggingface.co/ss-lab/LFM3-1.7B-GGUF/resolve/c63dfb216c89aa0d51b22ba282eae0f72d4b6fa7/LFM3-1.7B-Q4_0.gguf) con ese nombre en esta carpeta. Es la conversión directa desde F16 de ss-lab, revisión `c63dfb216c89aa0d51b22ba282eae0f72d4b6fa7`, no el Q4_0 QAD oficial. Tamaño: 1.049.615.648 bytes. Comprueba con `Get-FileHash .\models\LFM3-1.7B-Q4_0.gguf`: SHA-256 `a1b6f16392ee422327ba852945195320f3ef449e9f1ef9c057a20dc6936559de`.
 
-Tiznara lo **inspecciona** con `--gguf`, pero por ahora solo llama.cpp lo ejecuta. Consulta la [auditoría y los pasos para regenerar las referencias](../docs/LFM3.md). El modelo completo es una descarga local y está sujeto a la [licencia LFM](../reference/lfm3/LICENSE-LFM.txt).
+Ejecuta `--lfm3` en el EXE x64 para continuación de texto o chat de un turno en CPU, con contexto 128. La consola lee pesos y vocabulario del mismo GGUF; necesita 6 GiB libres de RAM y de margen de compromiso. `--gguf` solo lo inspecciona. Consulta los [comandos de consola](../LEEME.txt) y la [auditoría y las referencias](../docs/LFM3.md). El modelo completo es una descarga local y está sujeto a la [licencia LFM](../reference/lfm3/LICENSE-LFM.txt).
 
 ## cero-micro-es base (español)
 

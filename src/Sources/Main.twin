@@ -10,6 +10,47 @@ Module MainModule
             BenchmarkModel Trim$(Mid$(args, 9))
             Exit Sub
         End If
+        Const lfm3 As String = "--lfm3", benchLfm3 As String = "--bench-lfm3"
+        If args = lfm3 Or Left$(args, Len(lfm3) + 1) = lfm3 & " " Then
+            On Error GoTo LaunchFailed
+            RunLfm3Console Trim$(Mid$(rawArgs, Len(lfm3) + 1))
+            Exit Sub
+        End If
+        If args = benchLfm3 Or Left$(args, Len(benchLfm3) + 1) = benchLfm3 & " " Then
+            On Error GoTo LaunchFailed
+            RunLfm3Console Trim$(Mid$(rawArgs, Len(benchLfm3) + 1)), True
+            Exit Sub
+        End If
+        Const testLfm3Tokenizer As String = "--test-lfm3-tokenizer"
+        If args = testLfm3Tokenizer Or Left$(args, Len(testLfm3Tokenizer) + 1) = testLfm3Tokenizer & " " Then
+            On Error GoTo LaunchFailed
+            VerifyLfm3Tokenizer Trim$(Mid$(rawArgs, Len(testLfm3Tokenizer) + 1))
+            Exit Sub
+        End If
+        Const testLfm3Forward As String = "--test-lfm3-forward"
+        If args = testLfm3Forward Or Left$(args, Len(testLfm3Forward) + 1) = testLfm3Forward & " " Then
+            On Error GoTo LaunchFailed
+            VerifyLfm3Forward Trim$(Mid$(rawArgs, Len(testLfm3Forward) + 1))
+            Exit Sub
+        End If
+        Const testLfm3Attention As String = "--test-lfm3-attention"
+        If args = testLfm3Attention Or Left$(args, Len(testLfm3Attention) + 1) = testLfm3Attention & " " Then
+            On Error GoTo LaunchFailed
+            VerifyLfm3Attention Trim$(Mid$(rawArgs, Len(testLfm3Attention) + 1))
+            Exit Sub
+        End If
+        Const testLfm3Conv As String = "--test-lfm3-conv"
+        If args = testLfm3Conv Or Left$(args, Len(testLfm3Conv) + 1) = testLfm3Conv & " " Then
+            On Error GoTo LaunchFailed
+            VerifyLfm3Conv Trim$(Mid$(rawArgs, Len(testLfm3Conv) + 1))
+            Exit Sub
+        End If
+        Const testLfm3Load As String = "--test-lfm3-load"
+        If args = testLfm3Load Or Left$(args, Len(testLfm3Load) + 1) = testLfm3Load & " " Then
+            On Error GoTo LaunchFailed
+            VerifyLfm3Load Trim$(Mid$(rawArgs, Len(testLfm3Load) + 1))
+            Exit Sub
+        End If
         Const test15M As String = "--test-stories15m"
         Const test15MCompact As String = "--test-stories15m-compact"
         Const test260KCompact As String = "--test-gguf-q4_0-compact"
@@ -37,6 +78,15 @@ Module MainModule
         End If
         If args = "--test-vocab-gguf" Then
             TestStoriesGguf vbNullString, True
+            Exit Sub
+        End If
+        If args = "--test-q6k-blocks" Or args = "--test-q6k-rows" Then
+            On Error GoTo LaunchFailed
+            If args = "--test-q6k-rows" Then
+                VerifyQ6KRows
+            Else
+                VerifyQ6KBlocks
+            End If
             Exit Sub
         End If
         If args = "--test-q4-blocks" Or args = "--test-q8-blocks" Then

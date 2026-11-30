@@ -1,0 +1,57 @@
+Module Lfm3Models
+
+    ' Perfil del GGUF de texto auditado, no un cargador genérico de la familia LFM.
+    Public Const Lfm3Width As Long = 2048
+    Public Const Lfm3Hidden As Long = 7680
+    Public Const Lfm3VocabSize As Long = 128000
+    Public Const Lfm3LayerCount As Long = 24
+    Public Const Lfm3Context As Long = 128
+    Public Const Lfm3Heads As Long = 16
+    Public Const Lfm3KvHeads As Long = 4
+    Public Const Lfm3HeadWidth As Long = 128
+    Public Const Lfm3ConvTaps As Long = 7
+    Public Const Lfm3Window As Long = 256
+    Public Const Lfm3RmsEpsilon As Single = 0.00001!
+    Public Const Lfm3GlobalBase As Double = 1000000#
+    Public Const Lfm3WindowBase As Double = 10000#
+
+    Public Enum Lfm3LayerKind
+        Lfm3Convolution = 0
+        Lfm3GlobalAttention = 1
+        Lfm3SlidingAttention = 2
+    End Enum
+
+    Public Type Lfm3LayerWeights
+        Kind As Lfm3LayerKind
+        OperatorNorm As Long
+        PostOperatorNorm As Long
+        FfnNorm As Long
+        PostFfnNorm As Long
+        FfnGate As Long
+        FfnUp As Long
+        FfnDown As Long
+        ConvInput As Long
+        ConvFilter As Long
+        ConvOutput As Long
+        Query As Long
+        Key As Long
+        Value As Long
+        AttentionOutput As Long
+        AttentionGate As Long
+        QueryNorm As Long
+        KeyNorm As Long
+    End Type
+
+    Public Type Lfm3Model
+        ' Positivos o cero: índice de Single; negativos: Not(offset Q4_0 en bytes).
+        Data() As Single
+        PackedQ4() As Byte
+        IsLoaded As Boolean
+        Vocab As Lfm3Vocabulary
+        Embedding As Long ' También clasifica: el GGUF no tiene output.weight.
+        FinalNorm As Long
+        RopeFactors As Long
+        Layers(0 To Lfm3LayerCount - 1) As Lfm3LayerWeights
+    End Type
+
+End Module

@@ -1,0 +1,236 @@
+Module Lfm3Tokenizer
+
+    Public Const Lfm3MergeCount As Long = 293320
+    Public Const Lfm3Bos As Long = 124894
+    Public Const Lfm3Eos As Long = 124900
+    Public Const Lfm3EndOfText As Long = 124895
+    Public Const Lfm3MaxPromptChars As Long = 4096
+
+    Public Type Lfm3Vocabulary
+        Pieces() As String
+        Kinds() As Byte
+        Lookup As Object
+        Ranks As Object
+        Merged() As Long
+        Alphabet(0 To 255) As String
+        BaseIds(0 To 255) As Long
+        ByteOf(0 To 323) As Integer
+        MaxSpecialLength As Long
+        ChatTemplate As String
+    End Type
+
+    Public Sub InitLfm3Alphabet(ByRef vocab As Lfm3Vocabulary)
+        Dim i As Long, point As Long, nextExtra As Long = 256
+        For i = 0 To UBound(vocab.ByteOf)
+            vocab.ByteOf(i) = -1
+        Next
+        ' GPT-2 bytes_to_unicode: conserva ASCII visible y las letras latinas
+        ' visibles; asigna a los restantes puntos consecutivos a partir de 256.
+        For i = 0 To 255
+            If (i >= 33 And i <= 126) Or (i >= 161 And i <= 172) Or i >= 174 Then
+                point = i
+            Else
+                point = nextExtra
+                nextExtra = nextExtra + 1
+            End If
+            vocab.Alphabet(i) = ChrW$(point)
+            vocab.ByteOf(point) = CInt(i)
+        Next
+    End Sub
+
+    Public Function Lfm3Pair(ByVal leftId As Long, ByVal rightId As Long) As String
+        ' No usar una clave numérica de más de 32 bits: Scripting.Dictionary
+        ' concentra sus colisiones y la carga deja de ser práctica.
+        Return CStr(leftId) & ":" & CStr(rightId)
+    End Function
+
+    Public Function EncodeLfm3(ByRef vocab As Lfm3Vocabulary, ByVal text As String, ByVal parseSpecial As Boolean, ByRef ids() As Long) As Long
+        If Len(text) > Lfm3MaxPromptChars Then Err.Raise 5, , "Entrada demasiado larga para LFM3"
+        Erase ids
+        If Len(text) = 0 Then Return 0
+        ReDim ids(0 To Len(text) * 4 - 1)
+        Dim count As Long, start As Long = 1, at As Long = 1
+        Do
+            Dim marker As Long = InStr(at, text, "<", vbBinaryCompare)
+            If marker = 0 Then Exit Do
+            Dim length As Long = Len(text) - marker + 1
+            If length > vocab.MaxSpecialLength Then length = vocab.MaxSpecialLength
+            Dim found As Long = -1
+            For length = length To 2 Step -1
+                Dim piece As String = Mid$(text, marker, length)
+                If vocab.Lookup.Exists(piece) Then
+                    Dim id As Long = vocab.Lookup.Item(piece)
+                    If vocab.Kinds(id) = 4 Or (parseSpecial And vocab.Kinds(id) = 3) Then
+                        found = id
+                        Exit For
+                    End If
+                End If
+            Next
+            If found >= 0 Then
+                AppendLfm3Text vocab, Mid$(text, start, marker - start), ids, count
+                ids(count) = found
+                count = count + 1
+                start = marker + length
+                at = start
+            Else
+                at = marker + 1
+            End If
+        Loop While at <= Len(text)
+        AppendLfm3Text vocab, Mid$(text, start), ids, count
+        If count > 0 Then ReDim Preserve ids(0 To count - 1)
+        Return count
+    End Function
+
+    Private Sub AppendLfm3Text(ByRef vocab As Lfm3Vocabulary, ByVal text As String, ByRef ids() As Long, ByRef count As Long)
+        If Len(text) = 0 Then Exit Sub
+        Dim offsets() As Long, points() As Long, kinds() As Long
+        ReDim offsets(1 To Len(text) + 1), points(1 To Len(text) + 2), kinds(1 To Len(text) + 2)
+        Dim at As Long = 1, n As Long
+        Do While at <= Len(text)
+            n = n + 1
+            offsets(n) = at
+            points(n) = ReadCodePoint(text, at)
+            kinds(n) = Lfm3UnicodeKind(points(n))
+        Loop
+        offsets(n + 1) = Len(text) + 1
+        kinds(n + 1) = -1
+        kinds(n + 2) = -1
+        Dim first As Long = 1
+        Do While first <= n
+            Dim limit As Long = Lfm3SegmentEnd(points, kinds, first, n)
+            Dim raw As String = Utf8FromText(Mid$(text, offsets(first), offsets(limit) - offsets(first)))
+            AppendLfm3Piece vocab, raw, ids, count
+            first = limit
+        Loop
+    End Sub
+
+    Private Function Lfm3SegmentEnd(ByRef points() As Long, ByRef kinds() As Long, ByVal first As Long, ByVal n As Long) As Long
+        Dim point As Long = points(first), kind As Long = kinds(first), at As Long
+        ' (?i:'s|'t|'re|'ve|'m|'ll|'d)
+        If point = 39 And first < n Then
+            Dim a As Long = LowerAscii(points(first + 1)), b As Long = LowerAscii(points(first + 2))
+            Select Case a
+                Case 115, 116, 109, 100: Return first + 2
+            End Select
+            If (a = 114 Or a = 118) And b = 101 Then Return first + 3
+            If a = 108 And b = 108 Then Return first + 3
+        End If
+        ' [^\r\n\p{L}\p{N}]?\p{L}+
+        If point <> 13 And point <> 10 And kind <> Lfm3Number Then
+            If kind = Lfm3Letter Or kinds(first + 1) = Lfm3Letter Then
+                at = first + 1
+                Do While kinds(at) = Lfm3Letter
+                    at = at + 1
+                Loop
+                Return at
+            End If
+        End If
+        ' \p{N}{1,3}
+        If kind = Lfm3Number Then
+            at = first + 1
+            Do While at - first < 3 And kinds(at) = Lfm3Number
+                at = at + 1
+            Loop
+            Return at
+        End If
+        ' Espacio ASCII opcional, seguido de signos y saltos CR/LF.
+        at = first
+        If point = 32 Then at = at + 1
+        If kinds(at) = 0 Then
+            Do While kinds(at) = 0
+                at = at + 1
+            Loop
+            Do While points(at) = 10 Or points(at) = 13
+                at = at + 1
+            Loop
+            Return at
+        End If
+        ' \s*[\r\n]+ | \s+(?!\S) | \s+
+        at = first
+        Dim newlineEnd As Long
+        Do While kinds(at) = Lfm3Space
+            If points(at) = 10 Or points(at) = 13 Then newlineEnd = at + 1
+            at = at + 1
+        Loop
+        If newlineEnd > 0 Then Return newlineEnd
+        If at <= n And at - first > 1 Then Return at - 1
+        If at > first Then Return at
+        Return first + 1
+    End Function
+
+    Private Function LowerAscii(ByVal point As Long) As Long
+        If point >= 65 And point <= 90 Then Return point + 32
+        Return point
+    End Function
+
+    Private Sub AppendLfm3Piece(ByRef vocab As Lfm3Vocabulary, ByVal raw As String, ByRef ids() As Long, ByRef count As Long)
+        Dim length As Long = Len(raw), i As Long, octet As Long
+        Dim encoded As String = String$(length, vbNullChar)
+        For i = 1 To length
+            octet = AscW(Mid$(raw, i, 1))
+            Mid$(encoded, i, 1) = vocab.Alphabet(octet)
+        Next
+        ' lfm2 usa ignore_merges: si existe la pieza completa no usa BPE.
+        If vocab.Lookup.Exists(encoded) Then
+            ids(count) = vocab.Lookup.Item(encoded)
+            count = count + 1
+            Exit Sub
+        End If
+        Dim first As Long = count
+        For i = 1 To length
+            ids(count) = vocab.BaseIds(AscW(Mid$(raw, i, 1)))
+            count = count + 1
+        Next
+        ' Equivalente a la cola C++: menor rango, empate a la izquierda.
+        Do
+            Dim bestRank As Long = Lfm3MergeCount, bestAt As Long = -1
+            For i = first To count - 2
+                Dim pair As String = Lfm3Pair(ids(i), ids(i + 1))
+                If vocab.Ranks.Exists(pair) Then
+                    Dim rank As Long = vocab.Ranks.Item(pair)
+                    If rank < bestRank Then
+                        bestRank = rank
+                        bestAt = i
+                    End If
+                End If
+            Next
+            If bestAt < 0 Then Exit Do
+            ids(bestAt) = vocab.Merged(bestRank)
+            count = count - 1
+            For i = bestAt + 1 To count - 1
+                ids(i) = ids(i + 1)
+            Next
+        Loop
+    End Sub
+
+    Public Function DecodeLfm3Bytes(ByRef vocab As Lfm3Vocabulary, ByRef ids() As Long, ByVal count As Long, Optional ByVal showControl As Boolean = False) As String
+        Dim i As Long, j As Long, raw As String
+        For i = 0 To count - 1
+            Dim id As Long = ids(i)
+            If id < 0 Or id >= Lfm3VocabSize Then Err.Raise 5, , "ID fuera del vocabulario LFM3"
+            Dim piece As String = vocab.Pieces(id)
+            Select Case vocab.Kinds(id)
+                Case 1
+                    Dim bytes As String = String$(Len(piece), vbNullChar)
+                    For j = 1 To Len(piece)
+                        Dim point As Long = AscW(Mid$(piece, j, 1)) And &HFFFF&
+                        If point > UBound(vocab.ByteOf) Then Err.Raise 5, , "Pieza fuera del alfabeto GPT-2"
+                        Dim octet As Long = vocab.ByteOf(point)
+                        If octet < 0 Then Err.Raise 5, , "Pieza fuera del alfabeto GPT-2"
+                        Mid$(bytes, j, 1) = ChrW$(octet)
+                    Next
+                    raw = raw & bytes
+                Case 3
+                    If showControl Then raw = raw & Utf8FromText(piece)
+                Case 4
+                    raw = raw & Utf8FromText(piece)
+            End Select
+        Next
+        Return raw
+    End Function
+
+    Public Function DecodeLfm3(ByRef vocab As Lfm3Vocabulary, ByRef ids() As Long, ByVal count As Long, Optional ByVal showControl As Boolean = False) As String
+        Return TextFromUtf8(DecodeLfm3Bytes(vocab, ids, count, showControl))
+    End Function
+
+End Module

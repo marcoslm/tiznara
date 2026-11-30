@@ -1,0 +1,169 @@
+Module Lfm3Inference
+
+    Public Const Lfm3ConvHistoryValues As Long = Lfm3Width * (Lfm3ConvTaps - 1)
+
+    Public Type Lfm3BlockWork
+        OperatorInput() As Single
+        OperatorProjected() As Single
+        OperatorUpdate() As Single
+        FfnInput() As Single
+        FfnUpdate() As Single
+        FfnProjected() As Single
+        Gate() As Single
+        Up() As Single
+    End Type
+
+    Public Type Lfm3ConvWork
+        Projected() As Single
+        Filtered() As Single
+        Gated() As Single
+    End Type
+
+    Public Type Lfm3Sequence
+        Capacity As Long
+        Position As Long
+        Slot(0 To Lfm3LayerCount - 1) As Long
+        ConvHistory() As Single
+        Keys() As Single
+        Values() As Single
+        Residual() As Single
+        Normalized() As Single
+        Block As Lfm3BlockWork
+        Conv As Lfm3ConvWork
+        Attention As Lfm3AttentionWork
+        CaptureLayers As Boolean
+        LayerOutputs() As Single
+    End Type
+
+    Public Sub InitLfm3Sequence(ByRef model As Lfm3Model, ByVal capacity As Long, ByRef state As Lfm3Sequence, Optional ByVal captureLayers As Boolean = False)
+        If Not model.IsLoaded Then Err.Raise 5, , "Carga LFM3 antes de iniciar la secuencia"
+        If capacity < 1 Or capacity > Lfm3Context Then Err.Raise 5, , "Contexto LFM3 fuera de 1..128"
+        Dim layer As Long, convSlots As Long, attentionSlots As Long
+        For layer = 0 To Lfm3LayerCount - 1
+            If model.Layers(layer).Kind = Lfm3Convolution Then
+                state.Slot(layer) = convSlots
+                convSlots = convSlots + 1
+            Else
+                state.Slot(layer) = attentionSlots
+                attentionSlots = attentionSlots + 1
+            End If
+        Next
+        ReDim state.ConvHistory(0 To convSlots * Lfm3ConvHistoryValues - 1)
+        ReDim state.Keys(0 To attentionSlots * capacity * Lfm3KvWidth - 1), state.Values(0 To attentionSlots * capacity * Lfm3KvWidth - 1)
+        ReDim state.Residual(0 To Lfm3Width - 1), state.Normalized(0 To Lfm3Width - 1)
+        InitLfm3BlockWork state.Block
+        InitLfm3ConvWork state.Conv
+        InitLfm3AttentionWork state.Attention, capacity
+        state.CaptureLayers = captureLayers
+        Erase state.LayerOutputs
+        If captureLayers Then ReDim state.LayerOutputs(0 To Lfm3LayerCount * Lfm3Width - 1)
+        state.Capacity = capacity
+        state.Position = 0
+    End Sub
+
+    Public Sub ForwardLfm3(ByRef model As Lfm3Model, ByRef state As Lfm3Sequence, ByVal token As Long, ByRef logits() As Single, Optional ByVal predict As Boolean = True)
+        If Not model.IsLoaded Then Err.Raise 5, , "No se ha cargado el modelo LFM3"
+        If state.Position >= state.Capacity Then Err.Raise 5, , "Contexto LFM3 lleno"
+        ReadLfm3Embedding model, token, state.Residual
+        Dim layer As Long, channel As Long
+        For layer = 0 To Lfm3LayerCount - 1
+            Dim slot As Long = state.Slot(layer)
+            If model.Layers(layer).Kind = Lfm3Convolution Then
+                Lfm3ConvLayer model, layer, state.ConvHistory, slot * Lfm3ConvHistoryValues, state.Residual, state.Block, state.Conv
+            Else
+                Lfm3AttentionLayer model, layer, state.Position, state.Keys, state.Values, slot * state.Capacity * Lfm3KvWidth, state.Residual, state.Block, state.Attention
+            End If
+            If state.CaptureLayers Then
+                For channel = 0 To Lfm3Width - 1
+                    state.LayerOutputs(layer * Lfm3Width + channel) = state.Residual(channel)
+                Next
+            End If
+        Next
+        If predict Then
+            RmsNormalize state.Residual, model.Data, model.FinalNorm, Lfm3RmsEpsilon, state.Normalized
+            ReDim logits(0 To Lfm3VocabSize - 1)
+            ' No hay output.weight: proyección con la reserva del embedding.
+            MatVecSingle model.Data, model.Embedding, state.Normalized, logits
+        Else
+            Erase logits ' Los pasos intermedios del prompt solo actualizan el estado.
+        End If
+        state.Position = state.Position + 1
+    End Sub
+
+    Public Sub InitLfm3BlockWork(ByRef work As Lfm3BlockWork)
+        ReDim work.OperatorInput(0 To Lfm3Width - 1), work.OperatorProjected(0 To Lfm3Width - 1), work.OperatorUpdate(0 To Lfm3Width - 1)
+        ReDim work.FfnInput(0 To Lfm3Width - 1), work.FfnUpdate(0 To Lfm3Width - 1), work.FfnProjected(0 To Lfm3Width - 1)
+        ReDim work.Gate(0 To Lfm3Hidden - 1), work.Up(0 To Lfm3Hidden - 1)
+    End Sub
+
+    Public Sub InitLfm3ConvWork(ByRef work As Lfm3ConvWork)
+        ReDim work.Projected(0 To 3 * Lfm3Width - 1), work.Filtered(0 To Lfm3Width - 1), work.Gated(0 To Lfm3Width - 1)
+    End Sub
+
+    Public Sub ReadLfm3Embedding(ByRef model As Lfm3Model, ByVal token As Long, ByRef x() As Single)
+        If token < 0 Or token >= Lfm3VocabSize Then Err.Raise 5, , "Token LFM3 fuera del vocabulario"
+        Dim start As Long = model.Embedding + token * Lfm3Width
+        Dim channel As Long
+        For channel = 0 To Lfm3Width - 1
+            x(channel) = model.Data(start + channel)
+        Next
+    End Sub
+
+    Public Sub Lfm3ConvLayer(ByRef model As Lfm3Model, ByVal layer As Long, ByRef history() As Single, ByVal historyOffset As Long, ByRef x() As Single, ByRef block As Lfm3BlockWork, ByRef conv As Lfm3ConvWork)
+        With model.Layers(layer)
+            RmsNormalize x, model.Data, .OperatorNorm, Lfm3RmsEpsilon, block.OperatorInput
+            MatVecQ4 model.PackedQ4, Not .ConvInput, block.OperatorInput, conv.Projected
+            Lfm3ShortConv conv.Projected, model.Data, .ConvFilter, history, historyOffset, conv.Filtered, conv.Gated
+            MatVecQ4 model.PackedQ4, Not .ConvOutput, conv.Gated, block.OperatorProjected
+        End With
+        FinishLfm3Block model, layer, x, block
+    End Sub
+
+    ' lfm-base.cpp separa in_proj en B, C y X. En lugar de materializar
+    ' concat(historial, B*X), recorre los taps y desplaza en una sola pasada.
+    Public Sub Lfm3ShortConv(ByRef projected() As Single, ByRef weights() As Single, ByVal filterOffset As Long, ByRef history() As Single, ByVal historyOffset As Long, ByRef filtered() As Single, ByRef gated() As Single)
+        Const past As Long = Lfm3ConvTaps - 1
+        Dim channel As Long, tap As Long
+        For channel = 0 To Lfm3Width - 1
+            Dim start As Long = historyOffset + channel * past
+            Dim firstWeight As Long = filterOffset + channel * Lfm3ConvTaps
+            Dim current As Single = projected(channel) * projected(2 * Lfm3Width + channel)
+            Dim total As Single = 0!
+            For tap = 0 To past - 1
+                total = total + history(start + tap) * weights(firstWeight + tap)
+            Next
+            filtered(channel) = total + current * weights(firstWeight + past)
+            gated(channel) = filtered(channel) * projected(Lfm3Width + channel)
+            For tap = 0 To past - 2
+                history(start + tap) = history(start + tap + 1)
+            Next
+            history(start + past - 1) = current
+        Next
+    End Sub
+
+    ' Compartido por los tres operadores. Las dos normas posteriores
+    ' actúan sobre la rama saliente, antes de su suma con el residual.
+    Public Sub FinishLfm3Block(ByRef model As Lfm3Model, ByVal layer As Long, ByRef x() As Single, ByRef block As Lfm3BlockWork)
+        With model.Layers(layer)
+            RmsNormalize block.OperatorProjected, model.Data, .PostOperatorNorm, Lfm3RmsEpsilon, block.OperatorUpdate
+            AddResidual x, block.OperatorUpdate
+            RmsNormalize x, model.Data, .FfnNorm, Lfm3RmsEpsilon, block.FfnInput
+            MatVecQ4 model.PackedQ4, Not .FfnGate, block.FfnInput, block.Gate
+            MatVecQ4 model.PackedQ4, Not .FfnUp, block.FfnInput, block.Up
+            Dim i As Long
+            For i = 0 To Lfm3Hidden - 1
+                block.Gate(i) = block.Gate(i) * Lfm3Sigmoid(block.Gate(i)) * block.Up(i)
+            Next
+            MatVecQ4 model.PackedQ4, Not .FfnDown, block.Gate, block.FfnProjected
+            RmsNormalize block.FfnProjected, model.Data, .PostFfnNorm, Lfm3RmsEpsilon, block.FfnUpdate
+            AddResidual x, block.FfnUpdate
+        End With
+    End Sub
+
+    Public Function Lfm3Sigmoid(ByVal value As Single) As Single
+        If value >= 0! Then Return CSng(1# / (1# + Exp(-CDbl(value))))
+        Dim expValue As Double = Exp(CDbl(value))
+        Return CSng(expValue / (1# + expValue))
+    End Function
+
+End Module

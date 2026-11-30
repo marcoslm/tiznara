@@ -1,0 +1,42 @@
+Module Lfm3TokenizerChecks
+
+    Public Sub VerifyLfm3Tokenizer(ByVal path As String)
+        Dim vocab As Lfm3Vocabulary
+        LoadLfm3Vocabulary Lfm3ModelPath(path), vocab
+        Dim line As String
+        Do While ReadConsoleLine(line)
+            If Len(line) < 3 Or Mid$(line, 3, 1) <> "|" Then Err.Raise 5, , "Formato tokenizer: <parse 0/1><mostrar 0/1>|<hex UTF-8>"
+            Dim first As String = Left$(line, 1), second As String = Mid$(line, 2, 1)
+            If (first <> "0" And first <> "1") Or (second <> "0" And second <> "1") Then Err.Raise 5, , "Indicador de especiales LFM3 inválido"
+            Dim ids() As Long
+            Dim count As Long = EncodeLfm3(vocab, TextFromUtf8(ParseHex(Mid$(line, 4))), first = "1", ids)
+            Dim i As Long, text As String = vbNullString
+            For i = 0 To count - 1
+                If i > 0 Then text = text & ","
+                text = text & ids(i)
+            Next
+            PrintLine text & "|" & ToHex(DecodeLfm3Bytes(vocab, ids, count, second = "1"))
+        Loop
+    End Sub
+
+    Private Function ParseHex(ByVal value As String) As String
+        If Len(value) Mod 2 <> 0 Or Len(value) > 2 * 4 * Lfm3MaxPromptChars Then Err.Raise 5, , "Longitud hexadecimal inválida"
+        Dim raw As String = String$(Len(value) \ 2, vbNullChar), i As Long
+        For i = 1 To Len(value) Step 2
+            Dim high As Long = InStr(1, "0123456789abcdef", LCase$(Mid$(value, i, 1)), vbBinaryCompare) - 1
+            Dim low As Long = InStr(1, "0123456789abcdef", LCase$(Mid$(value, i + 1, 1)), vbBinaryCompare) - 1
+            If high < 0 Or low < 0 Then Err.Raise 5, , "Dígito hexadecimal inválido"
+            Mid$(raw, (i + 1) \ 2, 1) = ChrW$(high * 16 + low)
+        Next
+        Return raw
+    End Function
+
+    Private Function ToHex(ByVal raw As String) As String
+        Dim encoded As String = String$(2 * Len(raw), vbNullChar), i As Long
+        For i = 1 To Len(raw)
+            Mid$(encoded, 2 * i - 1, 2) = Right$("0" & Hex$(AscW(Mid$(raw, i, 1))), 2)
+        Next
+        Return LCase$(encoded)
+    End Function
+
+End Module

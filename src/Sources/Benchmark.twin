@@ -23,16 +23,28 @@ Module Benchmark
     Private Declare PtrSafe Function GetCurrentProcess Lib "kernel32" () As LongPtr
     Private Declare PtrSafe Function GetProcessMemoryInfo Lib "kernel32" Alias "K32GetProcessMemoryInfo" (ByVal process As LongPtr, ByRef counters As ProcessMemoryCountersEx, ByVal size As Long) As Long
 
-    Private Function ReadClock() As LongLong
+    Public Function ReadClock() As LongLong
         Dim ticks As LongLong
         If QueryPerformanceCounter(ticks) = 0 Then Err.Raise 5, , "No se pudo leer el reloj del benchmark"
         Return ticks
+    End Function
+
+    Public Function ClockFrequency() As LongLong
+        Dim frequency As LongLong
+        If QueryPerformanceFrequency(frequency) = 0 Then Err.Raise 5, , "No se pudo leer la frecuencia del reloj"
+        Return frequency
     End Function
 
     Private Sub ReadMemory(ByRef counters As ProcessMemoryCountersEx)
         counters.cb = LenB(counters)
         If GetProcessMemoryInfo(GetCurrentProcess(), counters, counters.cb) = 0 Then Err.Raise 5, , "No se pudo medir la memoria privada"
     End Sub
+
+    Public Function PeakPrivateBytes() As LongLong
+        Dim counters As ProcessMemoryCountersEx
+        ReadMemory counters
+        Return counters.PeakPagefileUsage
+    End Function
 
     ' Protocolo con tools/medir_stories.py. No hay tokenización ni salida de texto
     ' dentro de las fases cronometradas. OpenModel y Forward son los de consola.

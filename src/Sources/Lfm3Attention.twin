@@ -1,0 +1,127 @@
+Module Lfm3AttentionOps
+
+    Public Const Lfm3KvWidth As Long = Lfm3KvHeads * Lfm3HeadWidth
+
+    Public Type Lfm3AttentionWork
+        Query() As Single
+        Key() As Single
+        Value() As Single
+        QueryRope() As Single
+        KeyRope() As Single
+        Scores() As Single
+        Attended() As Single
+        HeadGate() As Single
+        Gated() As Single
+    End Type
+
+    Public Sub InitLfm3AttentionWork(ByRef work As Lfm3AttentionWork, ByVal capacity As Long)
+        ReDim work.Query(0 To Lfm3Width - 1), work.QueryRope(0 To Lfm3Width - 1)
+        ReDim work.Key(0 To Lfm3KvWidth - 1), work.KeyRope(0 To Lfm3KvWidth - 1), work.Value(0 To Lfm3KvWidth - 1)
+        ReDim work.Scores(0 To capacity - 1), work.Attended(0 To Lfm3Width - 1), work.Gated(0 To Lfm3Width - 1)
+        ReDim work.HeadGate(0 To Lfm3Heads - 1)
+    End Sub
+
+    Public Sub Lfm3AttentionLayer(ByRef model As Lfm3Model, ByVal layer As Long, ByVal position As Long, ByRef keys() As Single, ByRef values() As Single, ByVal cacheOffset As Long, ByRef x() As Single, ByRef block As Lfm3BlockWork, ByRef work As Lfm3AttentionWork)
+        With model.Layers(layer)
+            Dim sliding As Boolean = (.Kind = Lfm3SlidingAttention)
+            RmsNormalize x, model.Data, .OperatorNorm, Lfm3RmsEpsilon, block.OperatorInput
+            MatVecQ4 model.PackedQ4, Not .Query, block.OperatorInput, work.Query
+            MatVecQ4 model.PackedQ4, Not .Key, block.OperatorInput, work.Key
+            MatVecQ4 model.PackedQ4, Not .Value, block.OperatorInput, work.Value
+            NormalizeLfm3Heads work.Query, model.Data, .QueryNorm
+            NormalizeLfm3Heads work.Key, model.Data, .KeyNorm
+            ApplyLfm3Rope work.Query, work.QueryRope, position, sliding, model.Data, model.RopeFactors
+            ApplyLfm3Rope work.Key, work.KeyRope, position, sliding, model.Data, model.RopeFactors
+            Dim i As Long, cachePos As Long = cacheOffset + position * Lfm3KvWidth
+            For i = 0 To Lfm3KvWidth - 1
+                keys(cachePos + i) = work.KeyRope(i)
+                values(cachePos + i) = work.Value(i)
+            Next
+            AttendLfm3 work.QueryRope, keys, values, cacheOffset, position, sliding, work.Scores, work.Attended
+            MatVecQ4 model.PackedQ4, Not .AttentionGate, block.OperatorInput, work.HeadGate
+            Dim head As Long, channel As Long
+            For head = 0 To Lfm3Heads - 1
+                work.HeadGate(head) = Lfm3Sigmoid(work.HeadGate(head))
+                For channel = 0 To Lfm3HeadWidth - 1
+                    i = head * Lfm3HeadWidth + channel
+                    work.Gated(i) = work.HeadGate(head) * work.Attended(i)
+                Next
+            Next
+            MatVecQ4 model.PackedQ4, Not .AttentionOutput, work.Gated, block.OperatorProjected
+        End With
+        FinishLfm3Block model, layer, x, block
+    End Sub
+
+    Private Sub NormalizeLfm3Heads(ByRef vector() As Single, ByRef weights() As Single, ByVal offset As Long)
+        Dim start As Long, channel As Long
+        For start = 0 To UBound(vector) Step Lfm3HeadWidth
+            Dim sumSquares As Single = 0!
+            For channel = 0 To Lfm3HeadWidth - 1
+                Dim v As Single = vector(start + channel)
+                sumSquares = sumSquares + v * v
+            Next
+            Dim inverse As Single = 1! / Sqr(sumSquares / Lfm3HeadWidth + Lfm3RmsEpsilon)
+            For channel = 0 To Lfm3HeadWidth - 1
+                vector(start + channel) = (inverse * vector(start + channel)) * weights(offset + channel)
+            Next
+        Next
+    End Sub
+
+    ' NEOX: el compañero de i está media cabeza más adelante, no en i+1.
+    Public Sub ApplyLfm3Rope(ByRef input() As Single, ByRef output() As Single, ByVal position As Long, ByVal sliding As Boolean, ByRef weights() As Single, ByVal factorsOffset As Long)
+        Const half As Long = Lfm3HeadWidth \ 2
+        Dim base As Double = Lfm3GlobalBase
+        If sliding Then base = Lfm3WindowBase
+        Dim pair As Long, start As Long
+        For pair = 0 To half - 1
+            Dim theta As Double = position * base ^ (-2# * pair / Lfm3HeadWidth)
+            If Not sliding Then theta = theta / weights(factorsOffset + pair)
+            Dim cosine As Single = Cos(theta), sine As Single = Sin(theta)
+            For start = 0 To UBound(input) Step Lfm3HeadWidth
+                Dim a As Single = input(start + pair), b As Single = input(start + pair + half)
+                output(start + pair) = a * cosine - b * sine
+                output(start + pair + half) = a * sine + b * cosine
+            Next
+        Next
+    End Sub
+
+    Public Sub AttendLfm3(ByRef query() As Single, ByRef keys() As Single, ByRef values() As Single, ByVal cacheOffset As Long, ByVal position As Long, ByVal sliding As Boolean, ByRef scores() As Single, ByRef result() As Single)
+        Const queriesPerKey As Long = Lfm3Heads \ Lfm3KvHeads
+        Dim first As Long
+        If sliding And position >= Lfm3Window Then first = position - Lfm3Window + 1
+        Dim inverseScale As Single = 1! / Sqr(Lfm3HeadWidth)
+        Dim head As Long, t As Long, channel As Long
+        For head = 0 To Lfm3Heads - 1
+            Dim qStart As Long = head * Lfm3HeadWidth
+            Dim kvStart As Long = cacheOffset + (head \ queriesPerKey) * Lfm3HeadWidth
+            For t = first To position
+                Dim keyStart As Long = kvStart + t * Lfm3KvWidth
+                Dim product As Single = 0!
+                For channel = 0 To Lfm3HeadWidth - 1
+                    product = product + query(qStart + channel) * keys(keyStart + channel)
+                Next
+                scores(t) = product * inverseScale
+            Next
+            Dim largest As Single = scores(first)
+            For t = first + 1 To position
+                If scores(t) > largest Then largest = scores(t)
+            Next
+            Dim normalizer As Single = 0!
+            For t = first To position
+                scores(t) = Exp(scores(t) - largest)
+                normalizer = normalizer + scores(t)
+            Next
+            For t = first To position
+                scores(t) = scores(t) / normalizer
+            Next
+            For channel = 0 To Lfm3HeadWidth - 1
+                Dim total As Single = 0!
+                For t = first To position
+                    total = total + scores(t) * values(kvStart + t * Lfm3KvWidth + channel)
+                Next
+                result(qStart + channel) = total
+            Next
+        Next
+    End Sub
+
+End Module

@@ -71,9 +71,9 @@ static std::vector<llama_token> tokenize(const llama_vocab * vocab, const std::s
     return result;
 }
 
-static std::string detokenize(const llama_vocab * vocab, const std::vector<llama_token> & ids) {
+static std::string detokenize(const llama_vocab * vocab, const std::vector<llama_token> & ids, bool special = false) {
     std::string text(4096, '\0');
-    int n = llama_detokenize(vocab, ids.data(), int(ids.size()), text.data(), int(text.size()), false, false);
+    int n = llama_detokenize(vocab, ids.data(), int(ids.size()), text.data(), int(text.size()), false, special);
     expect(n >= 0 && n <= int(text.size()), "detokenizer result exceeds buffer");
     text.resize(n);
     return text;
@@ -172,12 +172,18 @@ static std::vector<llama_token> generate(llama_context * ctx, llama_batch_ext * 
     return result;
 }
 
-static void export_q6k(const char * model_path, const std::string & output) {
-    // Absolute data offset audited in this specific GGUF; row = eight 210-byte blocks.
-    constexpr uint64_t embedding_offset = 8255776;
-    constexpr size_t block_bytes = 210, values = 256, blocks_per_row = 8;
+// Absolute data offset audited in this specific GGUF; row = eight 210-byte blocks.
+constexpr uint64_t embedding_offset = 8255776;
+constexpr size_t block_bytes = 210, values = 256, blocks_per_row = 8;
+
+static auto q6k_decoder() {
     const auto * trait = ggml_get_type_traits(GGML_TYPE_Q6_K);
     expect(trait && trait->to_float && trait->type_size == block_bytes && trait->blck_size == values, "Q6_K layout changed");
+    return trait->to_float;
+}
+
+static void export_q6k(const char * model_path, const std::string & output) {
+    auto decode = q6k_decoder();
     std::ifstream file(model_path, std::ios::binary);
     std::ofstream out(output, std::ios::binary);
     bytes(out, "Q6KR", 4);
@@ -189,12 +195,33 @@ static void export_q6k(const char * model_path, const std::string & output) {
         float unpacked[values];
         file.seekg(embedding_offset + (uint64_t(item[0]) * blocks_per_row + item[1]) * block_bytes);
         expect(bool(file.read(reinterpret_cast<char *>(block), sizeof(block))), "cannot read Q6_K block");
-        trait->to_float(block, unpacked, values);
+        decode(block, unpacked, values);
         u32(out, item[0]); u32(out, item[1]);
         bytes(out, block, sizeof(block)); bytes(out, unpacked, sizeof(unpacked));
     }
     out.close();
     expect(out.good(), "cannot close Q6_K fixture");
+}
+
+static void export_q6k_rows(const char * model_path, const std::string & output) {
+    constexpr uint32_t first_row = 124893, rows = 2;
+    auto decode = q6k_decoder();
+    std::ifstream file(model_path, std::ios::binary);
+    std::ofstream out(output, std::ios::binary);
+    bytes(out, "Q6RR", 4);
+    u32(out, 1);
+    u32(out, first_row);
+    u32(out, rows);
+    u32(out, values * blocks_per_row);
+    alignas(16) uint8_t packed[rows * block_bytes * blocks_per_row];
+    float unpacked[rows * values * blocks_per_row];
+    file.seekg(embedding_offset + uint64_t(first_row) * block_bytes * blocks_per_row);
+    expect(bool(file.read(reinterpret_cast<char *>(packed), sizeof(packed))), "cannot read Q6_K rows");
+    decode(packed, unpacked, std::size(unpacked));
+    bytes(out, packed, sizeof(packed));
+    bytes(out, unpacked, sizeof(unpacked));
+    out.close();
+    expect(out.good(), "cannot close Q6_K rows fixture");
 }
 
 static void run(const char * model_path, const char * chat_path, const std::string & prefix) {
@@ -292,10 +319,56 @@ static void run(const char * model_path, const char * chat_path, const std::stri
     out.close();
     expect(out.good(), "cannot close JSON");
     export_q6k(model_path, prefix + "-q6_k.bin");
+    export_q6k_rows(model_path, prefix + "-q6_k-rows.bin");
+}
+
+static unsigned hex_digit(char c) {
+    if (c >= '0' && c <= '9') return unsigned(c - '0');
+    if (c >= 'a' && c <= 'f') return unsigned(c - 'a' + 10);
+    throw std::runtime_error("invalid hex digit");
+}
+
+static void export_tokenizer(const char * model_path) {
+    auto params = llama_model_default_params();
+    params.vocab_only = true;
+    params.n_gpu_layers = 0;
+    std::unique_ptr<llama_model, decltype(&llama_model_free)> model(llama_model_load_from_file(model_path, params), llama_model_free);
+    expect(bool(model), "cannot load vocabulary");
+    const auto * vocab = llama_model_get_vocab(model.get());
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        expect(line.size() >= 3 && line[2] == '|' && (line.size() - 3) % 2 == 0, "invalid tokenizer request");
+        expect((line[0] == '0' || line[0] == '1') && (line[1] == '0' || line[1] == '1'), "invalid tokenizer flags");
+        std::string input;
+        for (size_t i = 3; i < line.size(); i += 2) {
+            input += char(hex_digit(line[i]) * 16 + hex_digit(line[i + 1]));
+        }
+        const auto ids = tokenize(vocab, input, line[0] == '1');
+        for (size_t i = 0; i < ids.size(); ++i) std::cout << (i ? "," : "") << ids[i];
+        std::cout << '|';
+        constexpr char hex[] = "0123456789abcdef";
+        for (unsigned char c : detokenize(vocab, ids, line[1] == '1')) std::cout << hex[c >> 4] << hex[c & 15];
+        std::cout << '\n';
+    }
 }
 
 int main(int argc, char ** argv) {
+    if (argc == 3 && std::strcmp(argv[1], "--tokenizer") == 0) {
+        llama_backend_init();
+        int status = 0;
+        try { export_tokenizer(argv[2]); }
+        catch (const std::exception & ex) { std::cerr << ex.what() << '\n'; status = 1; }
+        llama_backend_free();
+        return status;
+    }
+    if (argc == 4 && std::strcmp(argv[1], "--q6k-rows") == 0) {
+        try { export_q6k_rows(argv[2], argv[3]); }
+        catch (const std::exception & ex) { std::cerr << ex.what() << '\n'; return 1; }
+        return 0;
+    }
     if (argc != 4) {
+        std::cerr << "usage: lfm3_reference --q6k-rows model.gguf output.bin\n";
         std::cerr << "usage: lfm3_reference model.gguf rendered-chat.txt output-prefix\n";
         return 2;
     }

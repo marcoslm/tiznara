@@ -171,7 +171,7 @@ ReadFailed:
         Loop
     End Sub
 
-    Private Function ReadCodePoint(ByVal message As String, ByRef index As Long) As Long
+    Public Function ReadCodePoint(ByVal message As String, ByRef index As Long) As Long
         Dim first As Long = AscW(Mid$(message, index, 1)) And &HFFFF&
         index = index + 1
         If first >= &HD800& And first <= &HDBFF& And index <= Len(message) Then

@@ -106,7 +106,7 @@ Module Transformer
         End If
     End Sub
 
-    Private Sub MatVecQ4(ByRef packed() As Byte, ByVal start As Long, ByRef inputVector() As Single, ByRef result() As Single)
+    Public Sub MatVecQ4(ByRef packed() As Byte, ByVal start As Long, ByRef inputVector() As Single, ByRef result() As Single)
         Dim columns As Long = UBound(inputVector) + 1
         Dim row As Long, col As Long, i As Long
         Dim block(0 To Q4BlockValues - 1) As Single
@@ -125,7 +125,7 @@ Module Transformer
         Next
     End Sub
 
-    Private Sub MatVecSingle(ByRef weights() As Single, ByVal offset As Long, ByRef inputVector() As Single, ByRef result() As Single)
+    Public Sub MatVecSingle(ByRef weights() As Single, ByVal offset As Long, ByRef inputVector() As Single, ByRef result() As Single)
         Dim columns As Long = UBound(inputVector) + 1
         Dim row As Long
         Dim column As Long
@@ -139,7 +139,7 @@ Module Transformer
         Next
     End Sub
 
-    Private Sub RmsNormalize(ByRef vector() As Single, ByRef weights() As Single, ByVal offset As Long, ByVal epsilon As Single, ByRef result() As Single)
+    Public Sub RmsNormalize(ByRef vector() As Single, ByRef weights() As Single, ByVal offset As Long, ByVal epsilon As Single, ByRef result() As Single)
         Dim total As Single
         Dim channel As Long
         For channel = 0 To UBound(vector)
@@ -217,7 +217,7 @@ Module Transformer
         Next
     End Sub
 
-    Private Sub AddResidual(ByRef x() As Single, ByRef updateVector() As Single)
+    Public Sub AddResidual(ByRef x() As Single, ByRef updateVector() As Single)
         Dim channel As Long
         For channel = 0 To UBound(x)
             x(channel) = x(channel) + updateVector(channel)

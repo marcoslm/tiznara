@@ -1,6 +1,6 @@
 # Plan de escalado de Tiznara
 
-El primer objetivo es generar con **Stories15M Q4_0** y medir el coste de escalar el motor Llama. El objetivo posterior es ejecutar **LFM3-1.7B de texto en Q4_0** en twinBASIC. Los hitos 1–5 están verificados; el hito 6 está pendiente. Los resultados y las regresiones existentes están en [DESARROLLO.md](../DESARROLLO.md).
+El primer objetivo es generar con **Stories15M Q4_0** y medir el coste de escalar el motor Llama. El objetivo posterior es ejecutar **LFM3-1.7B de texto en Q4_0** en twinBASIC. Los hitos 1–6 están verificados. Los resultados y las regresiones existentes están en [DESARROLLO.md](../DESARROLLO.md).
 
 ## Hito 1 · Auditar Stories15M y fijar la referencia
 
@@ -59,5 +59,7 @@ El primer objetivo es generar con **Stories15M Q4_0** y medir el coste de escala
 3. Generar una continuación greedy desde el EXE y un único GGUF. Medir RAM y velocidad con la misma metodología y repetir las regresiones de Llama y Cero.
 
 **Cierre.** LFM3 Q4_0 genera texto en Tiznara con paridad numérica documentada y dentro del presupuesto medido. Evaluar después Q4_K_M con un inventario propio de tipos y una comparación de calidad, RAM y velocidad. Puede abordarse en otro hito si el resultado lo justifica.
+
+**Resultado verificado.** [LFM3](LFM3.md#consola-de-texto-y-chat) ejecuta las 24 capas en CPU con un solo GGUF y contexto 128. El recorrido numérico reproduce 5/5 ganadores frente a las referencias cuantizada y F32, y la consola aislada reproduce la continuación de ocho IDs y el chat de un turno de llama.cpp. Pasaron las regresiones de Llama y Cero. [Tres arranques](MEDICIONES.md#medir-la-consola-lfm3) alcanzaron un pico máximo de 1,821 GiB y una mediana de 0,01681 tok/s en generación. La próxima decisión es cómo reducir ese coste sin perder paridad y cuándo auditar Q4_K_M.
 
 Al cerrar cada hito, actualizar **Estado y siguiente hito** en [DESARROLLO.md](../DESARROLLO.md) con el artefacto probado, comandos o reproducción, resultados y decisión siguiente. Mantener las descargas en la [guía de modelos](../models/README.md) y las referencias reproducibles en [Recursos](RECURSOS.md).

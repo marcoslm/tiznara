@@ -1,0 +1,77 @@
+Module Lfm3ForwardChecks
+
+    Public Sub VerifyLfm3Forward(ByVal path As String)
+        Dim f32Trace() As TraceRecord, quantTrace() As TraceRecord
+        ReadTrace "lfm3-f32-states.bin", Lfm3ReferencePositions * (Lfm3LayerCount + 1), f32Trace
+        ReadTrace "lfm3-q4_0-states.bin", Lfm3ReferencePositions * 52, quantTrace
+        Dim model As Lfm3Model, state As Lfm3Sequence
+        LoadLfm3Gguf Lfm3ModelPath(path), model
+        InitLfm3Sequence model, Lfm3Context, state, True
+
+        Dim f32File As Long, quantFile As Long
+        On Error GoTo Failed
+        OpenLfm3Logits "lfm3-f32-logits.bin", f32File
+        OpenLfm3Logits "lfm3-q4_0-logits.bin", quantFile
+        Dim logits() As Single, f32() As Single, quant() As Single, residual() As Single
+        ReDim f32(0 To Lfm3VocabSize - 1), quant(0 To Lfm3VocabSize - 1), residual(0 To Lfm3Width - 1)
+        Dim f32Logits As DiffStats, quantLogits As DiffStats, f32Layers As DiffStats, quantLayers As DiffStats
+        Dim pos As Long, layer As Long, channel As Long, winners As Long
+        Dim tokens() As String = Split("124894 13641 3879 267 893", " ")
+        For pos = 0 To Lfm3ReferencePositions - 1
+            Dim token As Long, other As Long
+            Get #f32File, , token
+            Get #quantFile, , other
+            If token <> CLng(tokens(pos)) Or token <> other Then Err.Raise 5, , "ID distinto en la referencia integral: posición " & pos
+            Get #f32File, , f32
+            Get #quantFile, , quant
+            ForwardLfm3 model, state, token, logits
+            For layer = 0 To Lfm3LayerCount - 1
+                For channel = 0 To Lfm3Width - 1
+                    residual(channel) = state.LayerOutputs(layer * Lfm3Width + channel)
+                Next
+                CompareTrace f32Trace, pos, "l_out-" & layer, residual, 0.0005, f32Layers
+                CompareTrace quantTrace, pos, "l_out-" & layer, residual, -1, quantLayers
+            Next
+            CompareTrace f32Trace, pos, "result_norm", state.Normalized, 0.0005, f32Layers
+            CompareTrace quantTrace, pos, "result_norm", state.Normalized, -1, quantLayers
+            AssertVector "logits F32 | posición " & pos, logits, f32, 0.0005, f32Logits
+            AssertVector "logits cuantizados | posición " & pos, logits, quant, -1, quantLogits
+            Dim winner As Long = BestToken(logits), quantWinner As Long = BestToken(quant)
+            If winner <> BestToken(f32) Then Err.Raise 5, , "Ganador distinto de F32 en posición " & pos & ": " & winner & " frente a " & BestToken(f32)
+            If winner = quantWinner Then winners = winners + 1
+            PrintLine "Pos " & pos & " | entra " & token & " | predice " & winner & " | llama.cpp " & quantWinner
+        Next
+        Close #f32File
+        f32File = 0
+        Close #quantFile
+        quantFile = 0
+        If Not (Sqr(f32Logits.SquaredError / f32Logits.SquaredReference) < 0.0001) Then Err.Raise 5, , "NRMS F32 fuera de tolerancia"
+        PrintDiff "24 residuales y norma final frente a NumPy F32", f32Layers
+        PrintDiff "24 residuales y norma final frente a llama.cpp cuantizado", quantLayers
+        PrintDiff "Logits frente a NumPy F32", f32Logits
+        PrintDiff "Logits frente a llama.cpp cuantizado", quantLogits
+        PrintLine "OK | LFM3 | " & f32Logits.Count & " logits | 5/5 ganadores F32 | " & winners & "/5 ganadores llama.cpp"
+        PrintLine "LFM3_FORWARD peak_private=" & PeakPrivateBytes()
+        Exit Sub
+Failed:
+        Dim description As String = Err.Description
+        If f32File <> 0 Then Close #f32File
+        If quantFile <> 0 Then Close #quantFile
+        Err.Raise 5, , description
+    End Sub
+
+    Private Sub OpenLfm3Logits(ByVal name As String, ByRef fileNumber As Long)
+        Dim relative As String = "\reference\lfm3\" & name
+        Dim path As String = App.Path & relative
+        If Len(Dir$(path)) = 0 Then path = App.Path & "\.." & relative
+        Dim candidate As Long = FreeFile()
+        Open path For Binary Access Read Lock Write As #candidate
+        fileNumber = candidate
+        Dim positions As Long, vocab As Long
+        If LOF(fileNumber) <> 8 + Lfm3ReferencePositions * 4 * (1 + Lfm3VocabSize) Then Err.Raise 5, , "Tamaño de logits incompatible: " & name
+        Get #fileNumber, , positions
+        Get #fileNumber, , vocab
+        If positions <> Lfm3ReferencePositions Or vocab <> Lfm3VocabSize Then Err.Raise 5, , "Cabecera de logits incompatible: " & name
+    End Sub
+
+End Module

@@ -17,6 +17,8 @@ $checks = @(
     @{ Arguments = @('--test-vocab-gguf'); Expected = @('OK | 512 piezas y puntuaciones') }
     @{ Arguments = @('--test-cero'); Expected = @('OK | 16384 logits') }
     @{ Arguments = @('--test-q8-blocks'); Expected = @('OK | Q8_0 | 128 pesos exactos frente a GGML') }
+    @{ Arguments = @('--test-q6k-blocks'); Expected = @('OK | Q6_K | 768 pesos exactos frente a GGML') }
+    @{ Arguments = @('--test-q6k-rows'); Expected = @('OK | Q6_K | 4096 pesos exactos y 2 productos con el embedding compartido') }
     @{
         Arguments = @('--gguf', $fixture)
         Expected = @(

@@ -1,0 +1,105 @@
+Module Lfm3ConvChecks
+
+    Private Const HistoryOffset As Long = 1
+    Private Const Past As Long = Lfm3ConvTaps - 1
+
+    Public Sub VerifyLfm3Conv(ByVal path As String)
+        VerifyConvRollover
+        Dim quant() As TraceRecord, f32() As TraceRecord
+        ReadTrace "lfm3-q4_0-states.bin", Lfm3ReferencePositions * 52, quant
+        ReadTrace "lfm3-layer0-f32-states.bin", Lfm3ReferencePositions * 9, f32
+        Dim model As Lfm3Model
+        LoadLfm3Gguf Lfm3ModelPath(path), model
+        Dim history() As Single, referenceHistory() As Single
+        ReDim history(0 To HistoryOffset + Lfm3ConvHistoryValues), referenceHistory(0 To HistoryOffset + Lfm3ConvHistoryValues)
+        history(0) = 12!: history(UBound(history)) = -9!
+        Dim x() As Single, first() As Single, expected() As Single, projected() As Single
+        ReDim x(0 To Lfm3Width - 1)
+        Dim block As Lfm3BlockWork, conv As Lfm3ConvWork, replay As Lfm3ConvWork
+        InitLfm3BlockWork block
+        InitLfm3ConvWork conv
+        InitLfm3ConvWork replay
+        Dim tokens() As String = Split("124894 13641 3879 267 893", " ")
+        Dim isolated As DiffStats, residualF32 As DiffStats, residualQuant As DiffStats, diagnostic As DiffStats
+        Dim pos As Long
+        For pos = 0 To Lfm3ReferencePositions - 1
+            ' Aísla el filtro y su estado del error de los matvec cuantizados.
+            TraceValues quant, pos, Lfm3TracePrefix & "conv.in_proj-0", projected
+            TraceValues quant, pos, "conv_context-0", expected
+            CheckConvWindow projected, referenceHistory, expected, pos
+            Lfm3ShortConv projected, model.Data, model.Layers(0).ConvFilter, referenceHistory, HistoryOffset, replay.Filtered, replay.Gated
+            CompareTrace quant, pos, Lfm3TracePrefix & "conv.conv-0", replay.Filtered, 0.000003, isolated
+
+            ReadLfm3Embedding model, CLng(tokens(pos)), x
+            CompareTrace f32, pos, "model.embed_tokens", x, 0, diagnostic
+            Lfm3ConvLayer model, 0, history, HistoryOffset, x, block, conv
+            CompareTrace f32, pos, Lfm3TracePrefix & "operator_norm-0", block.OperatorInput, 0.00003, diagnostic
+            CompareTrace f32, pos, Lfm3TracePrefix & "conv.in_proj-0", conv.Projected, 0.00003, diagnostic
+            CompareTrace f32, pos, Lfm3TracePrefix & "conv.conv-0", conv.Filtered, 0.00003, diagnostic
+            CompareTrace f32, pos, Lfm3TracePrefix & "conv.out_proj-0", block.OperatorProjected, 0.00003, diagnostic
+            CompareTrace f32, pos, Lfm3TracePrefix & "post_operator_norm-0", block.OperatorUpdate, 0.00003, diagnostic
+            CompareTrace f32, pos, Lfm3TracePrefix & "ffn_norm-0", block.FfnInput, 0.00003, diagnostic
+            CompareTrace f32, pos, Lfm3TracePrefix & "post_ffn_norm-0", block.FfnUpdate, 0.00003, diagnostic
+            CompareTrace f32, pos, "l_out-0", x, 0.00003, residualF32
+            CompareTrace quant, pos, "l_out-0", x, -1, residualQuant
+            If pos = 0 Then first = x
+            If history(0) <> 12! Or history(UBound(history)) <> -9! Then Err.Raise 5, , "La convolución escribió fuera de su estado"
+        Next
+
+        ' Reiniciar la secuencia deja únicamente el tap actual en la primera posición.
+        ReDim history(0 To HistoryOffset + Lfm3ConvHistoryValues)
+        ReadLfm3Embedding model, CLng(tokens(0)), x
+        Lfm3ConvLayer model, 0, history, HistoryOffset, x, block, conv
+        AssertVector "reinicio de secuencia", x, first, 0, diagnostic
+        Dim f32NRms As Double = Sqr(residualF32.SquaredError / residualF32.SquaredReference)
+        If Not (f32NRms < 0.00001) Then Err.Raise 5, , "Residual capa 0 fuera de tolerancia frente a F32: NRMS " & f32NRms
+        Dim quantNRms As Double = Sqr(residualQuant.SquaredError / residualQuant.SquaredReference)
+        If Not (quantNRms < 0.02) Then Err.Raise 5, , "Residual capa 0 fuera de tolerancia frente al kernel cuantizado: NRMS " & quantNRms
+        PrintLine "OK | convolución LFM3 | 5 posiciones, historial exacto y reinicio exacto"
+        PrintLine "OK | ventana del filtro llena | 9 pasos sintéticos y descarte exacto del dato más antiguo"
+        PrintLine "FIR frente a llama.cpp con B,C,X de su traza | max " & isolated.Maximum
+        PrintDiff "l_out-0 frente a NumPy F32", residualF32
+        PrintDiff "l_out-0 frente a llama.cpp cuantizado", residualQuant
+    End Sub
+
+    Private Sub VerifyConvRollover()
+        Dim weights() As Single, history() As Single, work As Lfm3ConvWork
+        ReDim weights(0 To Lfm3Width * Lfm3ConvTaps - 1), history(0 To Lfm3ConvHistoryValues - 1)
+        InitLfm3ConvWork work
+        Const lastChannel As Long = Lfm3Width - 1
+        Dim tap As Long, pos As Long
+        For tap = 0 To Past
+            weights(tap) = tap + 1
+            weights(lastChannel * Lfm3ConvTaps + tap) = Lfm3ConvTaps - tap
+        Next
+        For pos = 0 To 8
+            work.Projected(0) = 2!: work.Projected(Lfm3Width) = -3!: work.Projected(2 * Lfm3Width) = CSng(pos + 1)
+            work.Projected(lastChannel) = -1!: work.Projected(Lfm3Width + lastChannel) = 2!: work.Projected(2 * Lfm3Width + lastChannel) = CSng(pos + 1)
+            Lfm3ShortConv work.Projected, weights, 0, history, 0, work.Filtered, work.Gated
+            Dim firstSum As Long = 0, lastSum As Long = 0
+            For tap = 0 To Past
+                Dim sample As Long = pos + tap - Past + 1
+                If sample > 0 Then
+                    firstSum = firstSum + 2 * sample * (tap + 1)
+                    lastSum = lastSum - sample * (Lfm3ConvTaps - tap)
+                End If
+            Next
+            If work.Filtered(0) <> firstSum Or work.Gated(0) <> -3 * firstSum Or work.Filtered(lastChannel) <> lastSum Or work.Gated(lastChannel) <> 2 * lastSum Then Err.Raise 5, , "Ventana causal incorrecta en paso sintético " & pos
+            If work.Filtered(1) <> 0! Then Err.Raise 5, , "Mezcla inesperada entre canales de convolución"
+        Next
+    End Sub
+
+    Private Sub CheckConvWindow(ByRef projected() As Single, ByRef history() As Single, ByRef expected() As Single, ByVal pos As Long)
+        If UBound(projected) + 1 <> 3 * Lfm3Width Or UBound(expected) + 1 <> Lfm3ConvTaps * Lfm3Width Then Err.Raise 5, , "Forma de referencia de convolución inesperada"
+        Dim channel As Long, tap As Long
+        For channel = 0 To Lfm3Width - 1
+            Dim start As Long = channel * Lfm3ConvTaps
+            For tap = 0 To Past - 1
+                If expected(start + tap) <> history(HistoryOffset + channel * Past + tap) Then Err.Raise 5, , "Historial causal distinto | posición " & pos & " | canal " & channel & " | tap " & tap
+            Next
+            Dim current As Single = projected(channel) * projected(2 * Lfm3Width + channel)
+            If expected(start + Past) <> current Then Err.Raise 5, , "B*X distinto | posición " & pos & " | canal " & channel
+        Next
+    End Sub
+
+End Module

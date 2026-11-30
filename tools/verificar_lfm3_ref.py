@@ -118,6 +118,22 @@ def verify_q6k(directory, model):
             at += 1242
     print('OK | 768 pesos Q6_K exactos entre GGML C, gguf-py y el GGUF de origen')
 
+    rows_fixture = (directory / (PREFIX + 'q6_k-rows.bin')).read_bytes()
+    first, rows, columns = struct.unpack_from('<3I', rows_fixture, 8)
+    require(rows_fixture[:8] == b'Q6RR\x01\x00\x00\x00' and (first, rows, columns) == (124893, 2, 2048),
+            'Cabecera de filas Q6_K inesperada')
+    row_bytes = columns // 256 * 210
+    packed_end = 20 + rows * row_bytes
+    require(len(rows_fixture) == packed_end + rows * columns * 4, 'Tamaño de filas Q6_K inesperado')
+    packed = rows_fixture[20:packed_end]
+    with model.open('rb') as file:
+        file.seek(8255776 + first * row_bytes)
+        require(file.read(rows * row_bytes) == packed, 'Filas Q6_K distintas del GGUF')
+    actual = dequantize(np.frombuffer(packed, dtype='uint8').reshape(rows, row_bytes), GGMLQuantizationType.Q6_K)
+    expected = np.frombuffer(rows_fixture, dtype='<f4', offset=packed_end).reshape(rows, columns)
+    np.testing.assert_array_equal(expected, actual)
+    print('OK | dos filas Q6_K de 2048 pesos exactos entre GGML C, gguf-py y el GGUF de origen')
+
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)

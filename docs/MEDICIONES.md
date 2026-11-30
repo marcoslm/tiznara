@@ -72,3 +72,13 @@ El [estimador](../tools/presupuestar_lfm3.py) solicita solo los 8.247.328 bytes 
 | Todo ensanchado a `Single` | 6,44 GiB | 6,59 GiB | 6,77 GiB |
 
 El pico estimado añade al almacenamiento residente el tensor empaquetado más grande (205,08 MiB) como buffer de lectura, y la reserva de 128 MiB. Una segunda copia del modelo durante la entrega de la sesión llevaría el caso todo F32 a **13,01 GiB**. El objetivo para la primera ejecución de LFM3 es **≤ 2,5 GiB de pico privado del proceso** y comenzar con **≥ 6 GiB** de RAM disponible y margen de compromiso; no implica que ya quepa en el cargador Stories (acotado a 160 MiB de archivo y 128 MiB de pesos residentes). El hito 4 elimina la copia extra al activar la sesión y confirma el ahorro de empaquetar Q4_0 en Stories. El escenario mixto de 2,07 GiB sigue dentro del presupuesto para un arranque sin otro modelo activo; falta decidir y verificar el manejo de Q6_K y medir el pico real de LFM3. No se aumentan aquí los límites del perfil ni se integra LFM3.
+
+## Medir la consola LFM3
+
+```powershell
+python tools/verificar_lfm3_consola.py --twinbasic 0.15.1050 --medicion lfm3-medicion.json
+```
+
+El controlador prepara una carpeta con el EXE y un único GGUF y arranca tres procesos consecutivos. Usa el contexto 128, los cinco IDs fijos de referencia y tres IDs de salida greedy (dos pasos de realimentación). Separa carga, preparación, procesamiento del prompt y generación usando `QueryPerformanceCounter`; la latencia del primer token pertenece al prompt. El pico privado es acumulado al final de carga y al final de inferencia, leído del contador del proceso que mantiene Windows. No se suma a la RAM el mapeo de otros procesos ni se toma el *working set*. Esta primera medida no es directamente comparable en velocidad con Stories, que usa otro prompt y 24 pasos de generación.
+
+[Resultados de los tres arranques](mediciones/lfm3-tiznara-cpu-2026-11-30.json): Windows 10 x64, twinBASIC 0.15.1050 y AMD Ryzen 7 3800X. Las medianas fueron **20,31 s** de carga, **0,01794 tok/s** de prompt y **0,01681 tok/s** de generación (59,5 s por paso). El pico privado mediano de carga fue **1,814 GiB**; el mayor pico desde el inicio hasta terminar la inferencia fue **1,821 GiB** (1.954.783.232 bytes), con el vocabulario ya residente, por debajo de **2,5 GiB**. Los tres arranques reprodujeron los primeros tres IDs greedy de llama.cpp. Esta es una implementación escalar de referencia: se alcanzó el objetivo de memoria, no una velocidad adecuada para chat interactivo.

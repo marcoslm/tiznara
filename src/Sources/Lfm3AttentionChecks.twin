@@ -1,0 +1,95 @@
+Module Lfm3AttentionChecks
+
+    Public Sub VerifyLfm3Attention(ByVal path As String)
+        VerifyLfm3WindowEdge
+        Dim quant() As TraceRecord, f32() As TraceRecord
+        ReadTrace "lfm3-q4_0-states.bin", Lfm3ReferencePositions * 52, quant
+        ReadTrace "lfm3-attention-f32-states.bin", Lfm3ReferencePositions * 24, f32
+        Dim model As Lfm3Model
+        LoadLfm3Gguf Lfm3ModelPath(path), model
+        CompareLfm3AttentionLayer model, 2, quant, f32
+        CompareLfm3AttentionLayer model, 4, quant, f32
+        PrintLine "OK | atención LFM3 | capas 2 y 4 | 5 posiciones por capa"
+        PrintLine "OK | borde SWA 255/256 | excluye la clave 0 en 256, conserva la clave 1 y no lee el futuro"
+    End Sub
+
+    Private Sub CompareLfm3AttentionLayer(ByRef model As Lfm3Model, ByVal layer As Long, ByRef quant() As TraceRecord, ByRef f32() As TraceRecord)
+        Const tolerance As Double = 0.00003, ropeTolerance As Double = 0.000005
+        Dim keys() As Single, values() As Single, x() As Single
+        ReDim keys(0 To Lfm3ReferencePositions * Lfm3KvWidth - 1), values(0 To Lfm3ReferencePositions * Lfm3KvWidth - 1)
+        Dim work As Lfm3AttentionWork, block As Lfm3BlockWork
+        InitLfm3AttentionWork work, Lfm3ReferencePositions
+        InitLfm3BlockWork block
+        Dim source() As Single, rotated() As Single
+        Dim sliding As Boolean = (model.Layers(layer).Kind = Lfm3SlidingAttention)
+        Dim residualF32 As DiffStats, residualQuant As DiffStats, stagedRope As DiffStats, diagnostic As DiffStats
+        Dim pos As Long, tag As String = "-" & layer
+        For pos = 0 To Lfm3ReferencePositions - 1
+            ' Aísla la rotación de las diferencias entre productos Q4_0 y F32.
+            TraceValues quant, pos, Lfm3TracePrefix & "self_attn.q_layernorm" & tag, source
+            ReDim rotated(0 To UBound(source))
+            ApplyLfm3Rope source, rotated, pos, sliding, model.Data, model.RopeFactors
+            CompareTrace quant, pos, "rope_q" & tag, rotated, ropeTolerance, stagedRope
+            TraceValues quant, pos, Lfm3TracePrefix & "self_attn.k_layernorm" & tag, source
+            ReDim rotated(0 To UBound(source))
+            ApplyLfm3Rope source, rotated, pos, sliding, model.Data, model.RopeFactors
+            CompareTrace quant, pos, "rope_k" & tag, rotated, ropeTolerance, stagedRope
+
+            ' Aísla la capa del error acumulado por las capas previas.
+            TraceValues quant, pos, "l_out-" & (layer - 1), x
+            Lfm3AttentionLayer model, layer, pos, keys, values, 0, x, block, work
+            CompareTrace f32, pos, Lfm3TracePrefix & "operator_norm" & tag, block.OperatorInput, tolerance, diagnostic
+            CompareTrace f32, pos, Lfm3TracePrefix & "self_attn.q_layernorm" & tag, work.Query, tolerance, diagnostic
+            CompareTrace f32, pos, Lfm3TracePrefix & "self_attn.k_layernorm" & tag, work.Key, tolerance, diagnostic
+            CompareTrace f32, pos, "rope_q" & tag, work.QueryRope, tolerance, diagnostic
+            CompareTrace f32, pos, "rope_k" & tag, work.KeyRope, tolerance, diagnostic
+            CompareTrace f32, pos, "attn_out" & tag, work.Attended, tolerance, diagnostic
+            CompareTrace f32, pos, Lfm3TracePrefix & "self_attn.gate" & tag, work.HeadGate, tolerance, diagnostic
+            CompareTrace f32, pos, Lfm3TracePrefix & "self_attn.out_proj" & tag, block.OperatorProjected, tolerance, diagnostic
+            CompareTrace f32, pos, Lfm3TracePrefix & "post_operator_norm" & tag, block.OperatorUpdate, tolerance, diagnostic
+            CompareTrace f32, pos, Lfm3TracePrefix & "ffn_norm" & tag, block.FfnInput, tolerance, diagnostic
+            CompareTrace f32, pos, Lfm3TracePrefix & "post_ffn_norm" & tag, block.FfnUpdate, tolerance, diagnostic
+            CompareTrace f32, pos, "l_out" & tag, x, tolerance, residualF32
+            CompareTrace quant, pos, "l_out" & tag, x, -1, residualQuant
+        Next
+        Dim f32NRms As Double = Sqr(residualF32.SquaredError / residualF32.SquaredReference)
+        If Not (f32NRms < 0.00001) Then Err.Raise 5, , "Residual de atención fuera de tolerancia frente a F32: capa " & layer & " | NRMS " & f32NRms
+        Dim quantNRms As Double = Sqr(residualQuant.SquaredError / residualQuant.SquaredReference)
+        If Not (quantNRms < 0.02) Then Err.Raise 5, , "Residual de atención fuera de tolerancia frente a llama.cpp: capa " & layer & " | NRMS " & quantNRms
+        PrintLine "RoPE capa " & layer & " con Q/K de llama.cpp | max " & stagedRope.Maximum
+        PrintDiff "l_out" & tag & " frente a NumPy F32", residualF32
+        PrintDiff "l_out" & tag & " frente a llama.cpp cuantizado", residualQuant
+    End Sub
+
+    Private Sub VerifyLfm3WindowEdge()
+        ' Mayor que el contexto productivo para cruzar el borde real de 256.
+        Const capacity As Long = Lfm3Window + 2, cacheOffset As Long = 1
+        Dim keys() As Single, values() As Single, work As Lfm3AttentionWork
+        ReDim keys(0 To cacheOffset + capacity * Lfm3KvWidth - 1), values(0 To cacheOffset + capacity * Lfm3KvWidth - 1)
+        InitLfm3AttentionWork work, capacity
+        ' Q y K son cero: el softmax pesa por igual cada posición visible.
+        ' El grupo KV 0 escribe en 0, 1 y 256; 257 no se debe leer antes de tiempo.
+        values(cacheOffset) = 256!
+        values(cacheOffset + Lfm3KvWidth) = 256!
+        values(cacheOffset + 256 * Lfm3KvWidth) = 512!
+        values(cacheOffset + 257 * Lfm3KvWidth) = 1024!
+        ' El grupo KV 1 usa el mismo canal, pero otra cabeza y otro valor.
+        values(cacheOffset + 256 * Lfm3KvWidth + Lfm3HeadWidth) = 256!
+        AttendLfm3 work.Query, keys, values, cacheOffset, 255, True, work.Scores, work.Attended
+        AssertAttentionScalar work.Attended(0), 2!, "SWA 255 todavía ve la clave 0"
+        AttendLfm3 work.Query, keys, values, cacheOffset, 256, True, work.Scores, work.Attended
+        AssertAttentionScalar work.Attended(0), 3!, "SWA 256 excluye la clave 0 y conserva la 1"
+        AssertAttentionScalar work.Attended(3 * Lfm3HeadWidth), 3!, "GQA comparte KV entre cuatro consultas"
+        AssertAttentionScalar work.Attended(4 * Lfm3HeadWidth), 1!, "GQA separa el segundo grupo KV"
+        AssertAttentionScalar work.Attended(1), 0!, "GQA no mezcla canales"
+        AttendLfm3 work.Query, keys, values, cacheOffset, 256, False, work.Scores, work.Attended
+        AssertAttentionScalar work.Attended(0), CSng(1024# / 257), "global 256 conserva las claves 0 y 1"
+        AttendLfm3 work.Query, keys, values, cacheOffset, 257, True, work.Scores, work.Attended
+        AssertAttentionScalar work.Attended(0), 6!, "SWA 257 excluye las claves 0 y 1"
+    End Sub
+
+    Private Sub AssertAttentionScalar(ByVal actual As Single, ByVal expected As Single, ByVal label As String)
+        If Not (Abs(actual - expected) <= 0.000001!) Then Err.Raise 5, , label & " | esperado " & expected & " | obtenido " & actual
+    End Sub
+
+End Module

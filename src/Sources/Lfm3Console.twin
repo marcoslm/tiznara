@@ -1,0 +1,166 @@
+Module Lfm3Console
+
+    Private Const MaxGenerated As Long = 32
+    Private Const ChatTemplateSha256 As String = "F45005C50CD2A97329722BF3A2DEE9F16C04CDF825A589B280FB7E99E6827818"
+    Private Declare PtrSafe Function BCryptOpenAlgorithmProvider Lib "bcrypt" (ByRef handle As LongPtr, ByVal algorithm As LongPtr, ByVal implementation As LongPtr, ByVal flags As Long) As Long
+    Private Declare PtrSafe Function BCryptHash Lib "bcrypt" (ByVal handle As LongPtr, ByVal secret As LongPtr, ByVal secretBytes As Long, ByVal inputBytes As LongPtr, ByVal inputLength As Long, ByVal outputBytes As LongPtr, ByVal outputLength As Long) As Long
+    Private Declare PtrSafe Function BCryptCloseAlgorithmProvider Lib "bcrypt" (ByVal handle As LongPtr, ByVal flags As Long) As Long
+
+    Public Sub RunLfm3Console(ByVal path As String, Optional ByVal measure As Boolean = False)
+        PrintLine "LFM3-1.7B | CPU | cargando pesos y vocabulario del GGUF…"
+        Dim model As Lfm3Model
+        Dim baseline As LongLong, start As LongLong, loadTicks As LongLong
+        If measure Then
+            baseline = PeakPrivateBytes()
+            start = ReadClock()
+        End If
+        LoadLfm3Gguf Lfm3ModelPath(path), model, True
+        If measure Then
+            loadTicks = ReadClock() - start
+            PrintLine "BENCH_LFM3_LOAD clock_hz=" & ClockFrequency() & " load_ticks=" & loadTicks & _
+                      " baseline_peak=" & baseline & " load_peak=" & PeakPrivateBytes() & " ctx=" & Lfm3Context
+        End If
+        PrintLine "Texto plano para continuar, /chat <mensaje> para responder, /ids para probar IDs."
+        PrintLine "Cada entrada inicia una secuencia nueva. /tokens 1–32 (por defecto 8). /salir para cerrar."
+        Dim line As String, budget As Long = 8, chatChecked As Boolean
+        Do
+            WriteText vbCrLf & "> "
+            If Not ReadConsoleLine(line) Then Exit Do
+            If LCase$(Trim$(line)) = "/salir" Then Exit Do
+            RunLfm3Input model, line, budget, chatChecked, measure
+        Loop
+    End Sub
+
+    Private Sub RunLfm3Input(ByRef model As Lfm3Model, ByVal line As String, ByRef budget As Long, ByRef chatChecked As Boolean, ByVal measure As Boolean)
+        On Error GoTo InputFailed
+        Dim command As String = LCase$(line)
+        If command = "/tokens" Or Left$(command, 8) = "/tokens " Then
+            Dim value As String = Trim$(Mid$(line, 9))
+            If Len(value) < 1 Or Len(value) > 2 Or value Like "*[!0-9]*" Then Err.Raise 5, , "Usa /tokens con un entero de 1 a " & MaxGenerated
+            Dim limit As Long = CLng(value)
+            If limit < 1 Or limit > MaxGenerated Then Err.Raise 5, , "Usa /tokens con un entero de 1 a " & MaxGenerated
+            budget = limit
+            PrintLine "Límite de salida: " & budget
+            Exit Sub
+        End If
+        Dim ids() As Long, count As Long, mode As String = "text"
+        Dim start As LongLong, tokenizeTicks As LongLong
+        If measure Then start = ReadClock()
+        If command = "/ids" Or Left$(command, 5) = "/ids " Then
+            mode = "ids"
+            ParseIds Trim$(Replace(Mid$(line, 5), vbTab, " ")), Lfm3VocabSize, ids
+            count = UBound(ids) + 1
+        ElseIf command = "/chat" Or Left$(command, 6) = "/chat " Then
+            mode = "chat"
+            If Not chatChecked Then
+                CheckLfm3ChatTemplate model.Vocab.ChatTemplate
+                chatChecked = True
+            End If
+            count = EncodeLfm3Chat(model.Vocab, Mid$(line, 7), ids)
+        ElseIf Left$(line, 1) = "/" Then
+            Err.Raise 5, , "Comando LFM3 desconocido"
+        Else
+            count = EncodeLfm3(model.Vocab, line, False, ids)
+            If count = 0 Then
+                ' En el modo de continuación, Intro solo usa el BOS explícito.
+                ReDim ids(0 To 0)
+                ids(0) = Lfm3Bos
+                count = 1
+            End If
+        End If
+        If measure Then tokenizeTicks = ReadClock() - start
+        If count >= Lfm3Context Then Err.Raise 5, , "La entrada supera los " & (Lfm3Context - 1) & " tokens disponibles (incluida la plantilla de chat)."
+        PrintLine "IDs de entrada  " & FormatIds(ids, count)
+        If mode = "ids" Then PrintLine "Texto de esos IDs  " & VisibleText(DecodeLfm3(model.Vocab, ids, count))
+        Dim usable As Long = Lfm3Context - count
+        If budget < usable Then usable = budget
+        GenerateLfm3 model, ids, count, usable, measure, mode, tokenizeTicks
+        Exit Sub
+InputFailed:
+        Dim message As String = Err.Description
+        If measure Then Err.Raise 5, , message
+        PrintLine "Error en la entrada. " & message
+    End Sub
+
+    Private Sub GenerateLfm3(ByRef model As Lfm3Model, ByRef ids() As Long, ByVal count As Long, ByVal budget As Long, ByVal measure As Boolean, ByVal mode As String, ByVal tokenizeTicks As LongLong)
+        Dim state As Lfm3Sequence, logits() As Single, generated() As Long
+        Dim start As LongLong, setupTicks As LongLong, promptTicks As LongLong, decodeTicks As LongLong
+        If measure Then start = ReadClock()
+        InitLfm3Sequence model, Lfm3Context, state
+        ReDim generated(0 To budget - 1)
+        If measure Then
+            setupTicks = ReadClock() - start
+            start = ReadClock()
+        End If
+        Dim i As Long
+        For i = 0 To count - 1
+            ForwardLfm3 model, state, ids(i), logits, (i = count - 1)
+        Next
+        If measure Then
+            promptTicks = ReadClock() - start
+            start = ReadClock()
+        End If
+        Dim generatedCount As Long, stopId As Long = -1
+        Do While generatedCount < budget
+            Dim nextId As Long = BestToken(logits)
+            If nextId = Lfm3Eos Or nextId = Lfm3EndOfText Then
+                stopId = nextId
+                Exit Do
+            End If
+            generated(generatedCount) = nextId
+            generatedCount = generatedCount + 1
+            If generatedCount < budget Then ForwardLfm3 model, state, nextId, logits
+        Loop
+        If measure Then decodeTicks = ReadClock() - start
+        PrintLine "IDs generados   " & FormatIds(generated, generatedCount)
+        If stopId >= 0 Then PrintLine "ID de fin       " & stopId
+        If generatedCount > 0 Then
+            PrintLine "Continuación"
+            PrintLine VisibleText(DecodeLfm3(model.Vocab, generated, generatedCount))
+        Else
+            PrintLine "El modelo eligió el fin de la secuencia."
+        End If
+        If measure Then
+            PrintLine "BENCH_LFM3_DONE mode=" & mode & " prompt_tokens=" & count & " generated=" & generatedCount & _
+                      " decode_steps=" & (state.Position - count) & " tokenize_ticks=" & tokenizeTicks & _
+                      " setup_ticks=" & setupTicks & " prompt_ticks=" & promptTicks & " decode_ticks=" & decodeTicks & _
+                      " inference_peak=" & PeakPrivateBytes()
+        End If
+    End Sub
+
+    Private Function EncodeLfm3Chat(ByRef vocab As Lfm3Vocabulary, ByVal text As String, ByRef ids() As Long) As Long
+        ' Subconjunto exacto de la plantilla auditada: un turno de usuario,
+        ' add_generation_prompt=true, enable_thinking=false y sin herramientas.
+        Dim content() As Long, count As Long = EncodeLfm3(vocab, text, True, content)
+        Dim i As Long
+        For i = 0 To count - 1
+            If vocab.Kinds(content(i)) = 3 Or vocab.Kinds(content(i)) = 4 Then Err.Raise 5, , "El mensaje de /chat no puede incluir marcadores de la plantilla"
+        Next
+        Dim rendered As String = "<|startoftext|><|im_start|>user" & vbLf & text & _
+                                "<|im_end|>" & vbLf & "<|im_start|>assistant" & vbLf & "<think></think>"
+        Return EncodeLfm3(vocab, rendered, True, ids)
+    End Function
+
+    Private Sub CheckLfm3ChatTemplate(ByVal template As String)
+        ' No ejecutar Jinja de un archivo: este renderizador solo implementa la
+        ' rama de texto de la plantilla fijada; otra plantilla se rechaza.
+        Dim raw As String = Utf8FromText(template)
+        If Len(raw) = 0 Then Err.Raise 5, , "Falta la plantilla de chat LFM3"
+        Dim bytes() As Byte, digest(0 To 31) As Byte, i As Long
+        ReDim bytes(0 To Len(raw) - 1)
+        For i = 0 To UBound(bytes)
+            bytes(i) = CByte(AscW(Mid$(raw, i + 1, 1)))
+        Next
+        Dim algorithm As String = "SHA256", handle As LongPtr
+        If BCryptOpenAlgorithmProvider(handle, StrPtr(algorithm), 0, 0) <> 0 Then Err.Raise 5, , "No se pudo iniciar SHA-256"
+        Dim status As Long = BCryptHash(handle, 0, 0, VarPtr(bytes(0)), Len(raw), VarPtr(digest(0)), 32)
+        BCryptCloseAlgorithmProvider handle, 0
+        If status <> 0 Then Err.Raise 5, , "No se pudo verificar la plantilla de chat LFM3"
+        Dim actual As String
+        For i = 0 To 31
+            actual = actual & Right$("0" & Hex$(digest(i)), 2)
+        Next
+        If actual <> ChatTemplateSha256 Then Err.Raise 5, , "Plantilla de chat LFM3 no reconocida"
+    End Sub
+
+End Module

@@ -23,7 +23,21 @@ Para conservar Q4_0 compacto en RAM, usa --stories-gguf-q4_0-compact o
 --stories15m-compact, o añade -compact al nombre tras /modelo. Es el mismo
 GGUF: los comandos sin ese sufijo expanden todos los pesos a Single.
 
-Abre Build\Tiznara_win64.exe. Escribe el inicio de un cuento en
+Para LFM3-1.7B, inicia .\Build\Tiznara_win64.exe --lfm3. Necesita el GGUF
+models\LFM3-1.7B-Q4_0.gguf, Windows x64 y 6 GiB libres de RAM y de margen de
+compromiso. Carga pesos y vocabulario del mismo archivo. Puedes indicar
+una ruta GGUF tras --lfm3. Es una consola separada: no usa /modelo.
+
+- Una línea de texto continúa el prompt sin añadir BOS; una línea vacía
+  arranca con el BOS explícito. /ids acepta IDs separados por espacios o comas.
+- /chat Say only hello. pide una respuesta de un solo turno, sin historial,
+  razonamiento ni herramientas. No admite marcadores de plantilla en el mensaje.
+- /tokens 1–32 cambia el tope de salida (8 por defecto). Cada entrada inicia
+  una secuencia nueva y debe dejar al menos un hueco en el contexto de 128.
+  El cálculo en CPU es lento; los IDs de entrada aparecen antes de calcular.
+  /salir cierra la consola.
+
+Para los modelos de cuentos, abre Build\Tiznara_win64.exe. Escribe el inicio de un cuento en
 inglés y pulsa Intro. Por ejemplo, escribe «Once upon a time». La consola
 muestra sus IDs y hasta 64 tokens de continuación, como IDs y como texto.
 Con Intro en una línea vacía puedes generar desde el token de inicio.

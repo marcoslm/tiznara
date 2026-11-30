@@ -1,0 +1,139 @@
+Module Lfm3Checks
+
+    Public Sub VerifyQ6KBlocks()
+        Const fixture As String = "\reference\lfm3\lfm3-q4_0-q6_k.bin"
+        Const count As Long = 3
+        Dim path As String = App.Path & fixture
+        If Len(Dir$(path)) = 0 Then path = App.Path & "\.." & fixture
+        Dim fileNumber As Long = FreeFile(), fileOpen As Boolean
+        On Error GoTo ReadFailed
+        Open path For Binary Access Read Lock Write As #fileNumber
+        fileOpen = True
+        If LOF(fileNumber) <> 12 + count * (8 + Q6KBlockBytes + 4 * Q6KBlockValues) Then Err.Raise 5, , "Tamaño de referencia Q6_K incorrecto"
+        Dim magic As Long, version As Long, blocks As Long
+        Get #fileNumber, , magic
+        Get #fileNumber, , version
+        Get #fileNumber, , blocks
+        If magic <> &H524B3651 Or version <> 1 Or blocks <> count Then Err.Raise 5, , "Cabecera de referencia Q6_K incorrecta"
+        Dim packed() As Byte, actual() As Single, expected() As Single
+        ReDim packed(0 To count * Q6KBlockBytes - 1), actual(0 To count * Q6KBlockValues - 1), expected(0 To Q6KBlockValues - 1)
+        Dim oneBlock() As Byte
+        ReDim oneBlock(0 To Q6KBlockBytes - 1)
+        Dim record As Long, row As Long, block As Long, i As Long
+        For record = 0 To count - 1
+            Get #fileNumber, , row
+            Get #fileNumber, , block
+            Get #fileNumber, , oneBlock
+            Get #fileNumber, , expected
+            For i = 0 To Q6KBlockBytes - 1
+                packed(record * Q6KBlockBytes + i) = oneBlock(i)
+            Next
+            Dim label As String = "fila " & row & ", bloque " & block
+            DecodeQ6KBlock packed, record * Q6KBlockBytes, actual, record * Q6KBlockValues, label
+            For i = 0 To Q6KBlockValues - 1
+                If actual(record * Q6KBlockValues + i) <> expected(i) Then Err.Raise 5, , "Diferencia Q6_K frente a GGML en " & label & ", peso " & i
+            Next
+        Next
+        Close #fileNumber
+        PrintLine "OK | Q6_K | " & count * Q6KBlockValues & " pesos exactos frente a GGML"
+        Exit Sub
+ReadFailed:
+        Dim description As String = Err.Description
+        If fileOpen Then Close #fileNumber
+        Err.Raise 5, "VerifyQ6KBlocks", description
+    End Sub
+
+    Private Const FixtureFirstRow As Long = 124893
+    Private Const FixtureRowCount As Long = 2
+
+    Private Sub ReadQ6KRowsFixture(ByRef packed() As Byte, ByRef expected() As Single)
+        Const fixture As String = "\reference\lfm3\lfm3-q4_0-q6_k-rows.bin"
+        Const rowCount As Long = FixtureRowCount, width As Long = Lfm3Width
+        Const packedBytes As Long = rowCount * (width \ Q6KBlockValues) * Q6KBlockBytes
+        Dim path As String = App.Path & fixture
+        If Len(Dir$(path)) = 0 Then path = App.Path & "\.." & fixture
+        Dim fileNumber As Long = FreeFile(), fileOpen As Boolean
+        On Error GoTo ReadFailed
+        Open path For Binary Access Read Lock Write As #fileNumber
+        fileOpen = True
+        If LOF(fileNumber) <> 20 + packedBytes + 4 * width * rowCount Then Err.Raise 5, , "Tamaño de filas Q6_K incorrecto"
+        Dim magic As Long, version As Long, firstRow As Long, rows As Long, columns As Long
+        Get #fileNumber, , magic
+        Get #fileNumber, , version
+        Get #fileNumber, , firstRow
+        Get #fileNumber, , rows
+        Get #fileNumber, , columns
+        If magic <> &H52523651 Or version <> 1 Or firstRow <> FixtureFirstRow Or rows <> rowCount Or columns <> width Then Err.Raise 5, , "Cabecera de filas Q6_K incorrecta"
+        ReDim packed(0 To packedBytes - 1), expected(0 To width * rowCount - 1)
+        Get #fileNumber, , packed
+        Get #fileNumber, , expected
+        Close #fileNumber
+        Exit Sub
+ReadFailed:
+        Dim description As String = Err.Description
+        If fileOpen Then Close #fileNumber
+        Err.Raise 5, "ReadQ6KRowsFixture", description
+    End Sub
+
+    Public Sub VerifyQ6KRows()
+        Const rowCount As Long = FixtureRowCount, width As Long = Lfm3Width, offset As Long = 1
+        Dim packed() As Byte, expected() As Single
+        ReadQ6KRowsFixture packed, expected
+        ' El caso usa la misma reserva Single para consulta y proyección de salida.
+        Dim model As LlamaModel
+        model.Config.Width = width
+        model.Config.VocabularySize = rowCount
+        model.Embedding = offset
+        model.Classifier = model.Embedding
+        ReDim model.Data(0 To offset + width * rowCount)
+        model.Data(0) = -3!: model.Data(UBound(model.Data)) = 7!
+        DecodeQ6KRows packed, rowCount, width, model.Data, model.Embedding, "token_embd.weight"
+        If model.Data(0) <> -3! Or model.Data(UBound(model.Data)) <> 7! Then Err.Raise 5, , "La escritura Q6_K salió de su reserva"
+        Dim vector() As Single, projection() As Single, embedding() As Single
+        ReDim vector(0 To width - 1), embedding(0 To width - 1), projection(0 To rowCount - 1)
+        Dim row As Long, col As Long
+        For col = 0 To width - 1
+            vector(col) = (col Mod 7 - 3) * 0.125!
+        Next
+        MatVec model, model.Classifier, vector, projection
+        For row = 0 To rowCount - 1
+            ReadEmbeddingRow model, row, embedding
+            Dim expectedDot As Single = 0!
+            For col = 0 To width - 1
+                Dim weight As Single = expected(row * width + col)
+                If embedding(col) <> weight Then Err.Raise 5, , "Fila Q6_K distinta de GGML: " & (FixtureFirstRow + row) & ", peso " & col
+                expectedDot = expectedDot + weight * vector(col)
+            Next
+            If projection(row) <> expectedDot Then Err.Raise 5, , "Proyección Q6_K compartida incorrecta: fila " & (FixtureFirstRow + row)
+        Next
+        PrintLine "OK | Q6_K | 4096 pesos exactos y 2 productos con el embedding compartido"
+    End Sub
+
+    Public Function Lfm3ModelPath(ByVal path As String) As String
+        Const modelPath As String = "\models\LFM3-1.7B-Q4_0.gguf"
+        If Len(path) = 0 Then
+            path = App.Path & modelPath
+            If Len(Dir$(path)) = 0 Then path = App.Path & "\.." & modelPath
+        ElseIf Len(path) >= 2 And Left$(path, 1) = """" And Right$(path, 1) = """" Then
+            path = Mid$(path, 2, Len(path) - 2)
+        End If
+        Return path
+    End Function
+
+    Public Sub VerifyLfm3Load(ByVal path As String)
+        Dim model As Lfm3Model
+        LoadLfm3Gguf Lfm3ModelPath(path), model
+        Dim packed() As Byte, expected() As Single
+        ReadQ6KRowsFixture packed, expected
+        Dim i As Long, start As Long = model.Embedding + FixtureFirstRow * Lfm3Width
+        For i = 0 To UBound(expected)
+            If model.Data(start + i) <> expected(i) Then Err.Raise 5, , "Embedding LFM3 distinto de GGML | fila " & (FixtureFirstRow + i \ Lfm3Width) & " | peso " & (i Mod Lfm3Width)
+        Next
+        Dim singleBytes As LongLong = (CLngLng(UBound(model.Data)) + 1) * 4
+        Dim packedBytes As LongLong = CLngLng(UBound(model.PackedQ4)) + 1
+        If singleBytes <> 1050127616 Or packedBytes <> 824776704 Then Err.Raise 5, , "Reserva de pesos inesperada para el GGUF auditado"
+        PrintLine "OK | LFM3 | 287 tensores | 4096 pesos de embedding exactos frente a GGML"
+        PrintLine "LFM3_LOAD single_bytes=" & singleBytes & " packed_q4_bytes=" & packedBytes & " peak_private=" & PeakPrivateBytes()
+    End Sub
+
+End Module
