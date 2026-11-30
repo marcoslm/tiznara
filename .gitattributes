@@ -1,1 +1,6 @@
 *.twin linguist-language=Visual-Basic-6.0
+
+# Binarios y capturas: ni diff línea a línea ni conversión de fin de línea
+*.bin -diff -merge -text
+*.png -diff -merge -text
+*.twinproj -diff -merge -text

@@ -28,3 +28,32 @@ __pycache__/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Pesos en cualquier carpeta: red de seguridad si alguien copia un modelo fuera de models/
+*.gguf
+*.safetensors
+*.onnx
+*.pt
+*.pth
+*.ckpt
+
+# Salidas de las herramientas de medición (se escriben en el directorio actual)
+/*-medicion*.json
+/medicion-*.json
+
+# twinBASIC, IDE y restos de editor
+*.twinproj.bak
+*.twinproj.user
+*.bak
+*.orig
+~$*
+.idea/
+*.swp
+*.suo
+
+# Python
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
