@@ -9,16 +9,17 @@ Module ModelSelection
     End Type
 
     Public Sub OpenModel(ByVal name As String, ByRef active As ModelSession)
-        ' Carga primero en una variable local para poder seguir usando el modelo
-        ' anterior si faltan archivos o el vocabulario es incorrecto.
-        Dim candidate As ModelSession
+        ' El destino es una sesión vacía. La consola cambia de ranura tras validar:
+        ' no se duplica el almacenamiento al pasar el modelo a la sesión activa.
+        Dim keepQ4 As Boolean = (name = "stories-gguf-q4_0-compact" Or name = "stories15m-compact")
+        If keepQ4 Then name = Left$(name, Len(name) - Len("-compact"))
         Dim root As String = ProjectDirectory()
         Select Case name
             Case "stories"
-                LoadCheckpoint root & "\models\stories260K.bin", candidate.Model
-                LoadVocabulary root & "\models\tok512.bin", candidate.Model.Config.VocabularySize, candidate.Vocab
-                candidate.Title = "Stories260K (inglés)"
-                candidate.ReferencePath = root & "\reference\stories260K-logits.bin"
+                LoadCheckpoint root & "\models\stories260K.bin", active.Model
+                LoadVocabulary root & "\models\tok512.bin", active.Model.Config.VocabularySize, active.Vocab
+                active.Title = "Stories260K (inglés)"
+                active.ReferencePath = root & "\reference\stories260K-logits.bin"
             Case "stories-gguf", "stories-gguf-f16", "stories-gguf-q4_0"
                 Dim stem As String = "stories260K", profile As String = "F32"
                 If name <> "stories-gguf" Then
@@ -26,29 +27,35 @@ Module ModelSelection
                     stem = stem & "-" & suffix
                     profile = UCase$(suffix)
                 End If
-                LoadStoriesGguf root & "\models\" & stem & ".gguf", candidate.Model, candidate.Vocab
-                candidate.Title = "Stories260K GGUF " & profile & " (inglés)"
-                candidate.ReferencePath = root & "\reference\" & stem & "-logits.bin"
+                LoadStoriesGguf root & "\models\" & stem & ".gguf", active.Model, active.Vocab, keepQ4
+                active.Title = "Stories260K GGUF " & profile & " (inglés)"
+                If keepQ4 Then active.Title = active.Title & " | Q4_0 compacto"
+                active.ReferencePath = root & "\reference\" & stem & "-logits.bin"
             Case "stories15m"
-                OpenStories15M vbNullString, candidate
+                OpenStories15M vbNullString, active, keepQ4
             Case "cero"
-                LoadCheckpoint root & "\models\cero-micro-es.bin", candidate.Model
-                candidate.Model.Config.NormEpsilon = 0.000001!
-                LoadCeroVocabulary root & "\models\tok-cero.bin", candidate.Model.Config.VocabularySize, candidate.Vocab
-                candidate.Title = "cero-micro-es (español)"
-                candidate.ReferencePath = root & "\reference\cero-micro-logits.bin"
+                LoadCheckpoint root & "\models\cero-micro-es.bin", active.Model
+                active.Model.Config.NormEpsilon = 0.000001!
+                LoadCeroVocabulary root & "\models\tok-cero.bin", active.Model.Config.VocabularySize, active.Vocab
+                active.Title = "cero-micro-es (español)"
+                active.ReferencePath = root & "\reference\cero-micro-logits.bin"
             Case Else
-                Err.Raise 5, "OpenModel", "Modelos disponibles: cero, stories, stories-gguf, stories-gguf-f16, stories-gguf-q4_0 y stories15m."
+                Err.Raise 5, "OpenModel", "Modelos disponibles: cero, stories, stories-gguf, stories-gguf-f16, stories-gguf-q4_0 y stories15m. Añade -compact a los dos últimos para Q4_0 compacto."
         End Select
-        active = candidate
     End Sub
 
-    Public Sub OpenStories15M(ByVal path As String, ByRef active As ModelSession)
+    Public Sub ClearSession(ByRef active As ModelSession)
+        Dim emptySession As ModelSession
+        active = emptySession ' Libera la ranura sin copiar ningún peso.
+    End Sub
+
+    Public Sub OpenStories15M(ByVal path As String, ByRef active As ModelSession, Optional ByVal keepQ4 As Boolean = False)
         Dim root As String = ProjectDirectory()
         If Len(path) = 0 Then path = root & "\models\stories15M-q4_0.gguf"
-        LoadStoriesGguf path, active.Model, active.Vocab
+        LoadStoriesGguf path, active.Model, active.Vocab, keepQ4
         If Not active.Vocab.IsStoriesSpm Then Err.Raise 5, , "Stories15M requiere el vocabulario de 32000 piezas"
         active.Title = "Stories15M GGUF Q4_0 (inglés)"
+        If keepQ4 Then active.Title = active.Title & " | Q4_0 compacto"
         active.ReferencePath = root & "\reference\stories15M-dequant-f32-logits.bin"
         active.QuantizedReferencePath = root & "\reference\stories15M-q4_0-logits.bin"
     End Sub

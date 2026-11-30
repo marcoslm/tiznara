@@ -14,10 +14,7 @@ Module Checkpoint
         NormEpsilon As Single
     End Type
 
-    Public Type LlamaModel
-        Config As LlamaConfig
-        Data() As Single
-        Embedding As Long
+    Public Type LlamaLayerWeights
         AttentionNorm As Long
         Query As Long
         Key As Long
@@ -27,8 +24,19 @@ Module Checkpoint
         Gate As Long
         Down As Long
         Up As Long
-        FinalNorm As Long
+    End Type
+
+    Public Type LlamaModel
+        Config As LlamaConfig
+        Data() As Single
+        PackedQ4() As Byte
+        PackedQ4Bytes As Long
+        ' Cada ubicación no negativa indexa Data. Si es negativa, Not location
+        ' recupera el byte inicial en PackedQ4 (incluido el desplazamiento cero).
+        Embedding As Long
         Classifier As Long
+        FinalNorm As Long
+        Layers() As LlamaLayerWeights
     End Type
 
     Public Sub LoadCheckpoint(ByVal path As String, ByRef model As LlamaModel)
@@ -85,15 +93,35 @@ Module Checkpoint
         Dim offset As Long
         model.Config = config
         model.Embedding = TensorOffset(offset, CLng(embeddingSize))
-        model.AttentionNorm = TensorOffset(offset, CLng(normSize))
-        model.Query = TensorOffset(offset, CLng(attentionSize))
-        model.Key = TensorOffset(offset, CLng(keySize))
-        model.Value = TensorOffset(offset, CLng(keySize))
-        model.AttentionOutput = TensorOffset(offset, CLng(attentionSize))
-        model.FeedForwardNorm = TensorOffset(offset, CLng(normSize))
-        model.Gate = TensorOffset(offset, CLng(mlpSize))
-        model.Down = TensorOffset(offset, CLng(mlpSize))
-        model.Up = TensorOffset(offset, CLng(mlpSize))
+        Dim bases As LlamaLayerWeights
+        bases.AttentionNorm = TensorOffset(offset, CLng(normSize))
+        bases.Query = TensorOffset(offset, CLng(attentionSize))
+        bases.Key = TensorOffset(offset, CLng(keySize))
+        bases.Value = TensorOffset(offset, CLng(keySize))
+        bases.AttentionOutput = TensorOffset(offset, CLng(attentionSize))
+        bases.FeedForwardNorm = TensorOffset(offset, CLng(normSize))
+        bases.Gate = TensorOffset(offset, CLng(mlpSize))
+        bases.Down = TensorOffset(offset, CLng(mlpSize))
+        bases.Up = TensorOffset(offset, CLng(mlpSize))
+        ReDim model.Layers(0 To config.LayerCount - 1)
+        Dim layer As Long
+        For layer = 0 To config.LayerCount - 1
+            Dim normOffset As Long = CLng(layer * width)
+            Dim squareOffset As Long = CLng(layer * width * width)
+            Dim keyOffset As Long = CLng(layer * width * config.KeyWidth)
+            Dim mlpOffset As Long = CLng(layer * width * config.HiddenWidth)
+            With model.Layers(layer)
+                .AttentionNorm = bases.AttentionNorm + normOffset
+                .Query = bases.Query + squareOffset
+                .Key = bases.Key + keyOffset
+                .Value = bases.Value + keyOffset
+                .AttentionOutput = bases.AttentionOutput + squareOffset
+                .FeedForwardNorm = bases.FeedForwardNorm + normOffset
+                .Gate = bases.Gate + mlpOffset
+                .Down = bases.Down + mlpOffset
+                .Up = bases.Up + mlpOffset
+            End With
+        Next
         model.FinalNorm = TensorOffset(offset, config.Width)
         ' El formato guarda dos tablas RoPE históricas. Calculamos los ángulos en Forward.
         offset = offset + CLng(ropeSize)

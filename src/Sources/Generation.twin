@@ -2,11 +2,11 @@ Module Generation
 
     Private Const MaxNewTokens As Long = 64
 
-    Public Sub RunConsole(ByRef active As ModelSession)
+    Public Sub RunConsole(ByRef sessions() As ModelSession)
         PrintLine "Escribe el inicio de un cuento y pulsa Intro."
         PrintLine "Usa /modelo cero (español), /modelo stories, /modelo stories-gguf o /modelo stories15m (inglés)."
         PrintLine "También puedes usar /ids, /prueba o /salir. Intro solo empieza un cuento."
-        Dim line As String
+        Dim line As String, current As Long
         Do
             WriteText vbCrLf & "> "
             If Not ReadConsoleLine(line) Then Exit Do
@@ -15,25 +15,32 @@ Module Generation
                 Case "/salir"
                     Exit Do
                 Case "/prueba"
-                    VerifyCurrentModel active
+                    VerifyCurrentModel sessions(current)
                 Case Else
                     If command = "/modelo" Or Left$(command, 8) = "/modelo " Then
-                        SwitchModel Trim$(Mid$(command, 8)), active
+                        SwitchModel Trim$(Mid$(command, 8)), sessions, current
                     Else
-                        ContinuePrompt active.Model, active.Vocab, line
+                        ContinuePrompt sessions(current).Model, sessions(current).Vocab, line
                     End If
             End Select
         Loop
     End Sub
 
-    Private Sub SwitchModel(ByVal name As String, ByRef active As ModelSession)
+    Private Sub SwitchModel(ByVal name As String, ByRef sessions() As ModelSession, ByRef current As Long)
+        Dim other As Long = 1 - current
         On Error GoTo SwitchFailed
-        If Len(name) > 0 Then OpenModel name, active
-        DescribeModel active
+        If Len(name) > 0 Then
+            OpenModel name, sessions(other)
+            ClearSession sessions(current)
+            current = other
+        End If
+        DescribeModel sessions(current)
         Exit Sub
 
 SwitchFailed:
-        PrintLine Err.Description
+        Dim description As String = Err.Description
+        ClearSession sessions(other)
+        PrintLine description
     End Sub
 
     Private Sub ContinuePrompt(ByRef model As LlamaModel, ByRef vocab As Vocabulary, ByVal line As String)

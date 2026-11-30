@@ -18,7 +18,7 @@ Desde la raíz, `python tools/preparar_stories_f16.py` genera `models/stories260
 
 ### Stories260K mixto Q4_0/F32
 
-Compila el codec de [GGML](../docs/RECURSOS.md#referencia-q4_0) y ejecuta `python tools/preparar_stories_q4_0.py <ruta-al-codec>` desde la raíz. Genera `models/stories260K-q4_0.gguf` a partir del GGUF F32 de arriba; conserva el vocabulario, los vectores de norma y las cinco matrices `ffn_down` de 172 columnas. El resto de matrices pasa a Q4_0, cuyos bloques no pueden cruzar la fila. `--stories-gguf-q4_0` abre esta variante.
+Compila el codec de [GGML](../docs/RECURSOS.md#referencia-q4_0) y ejecuta `python tools/preparar_stories_q4_0.py <ruta-al-codec>` desde la raíz. Genera `models/stories260K-q4_0.gguf` a partir del GGUF F32 de arriba; conserva el vocabulario, los vectores de norma y las cinco matrices `ffn_down` de 172 columnas. El resto de matrices pasa a Q4_0, cuyos bloques no pueden cruzar la fila. `--stories-gguf-q4_0` expande todos los pesos a `Single`; `--stories-gguf-q4_0-compact` conserva los bloques Q4_0 del mismo archivo en memoria.
 
 ## Stories15M mixto Q4_0/Q8_0/F32 (inglés)
 
@@ -30,7 +30,7 @@ Get-FileHash .\models\stories15M-q4_0.gguf
 
 SHA-256 esperado, igual al [OID LFS publicado](https://huggingface.co/api/models/ggml-org/models-moved/tree/499bc8821c6b12b4e53c5bffcb21ec206f212d81/tinyllamas): `66967fbece6dbe97886593fdbb73589584927e29119ec31f08090732d1861739`.
 
-Inicia con `--stories15m` o cambia con `/modelo stories15m`. La consola necesita solo este GGUF; el contexto es de 128 tokens. `--test-stories15m` compara los logits con [las dos referencias CPU de llama.cpp](../docs/RECURSOS.md#referencia-stories15m-q4_0).
+Inicia con `--stories15m` o cambia con `/modelo stories15m`. La consola necesita solo este GGUF; el contexto es de 128 tokens. `--test-stories15m` compara los logits con [las dos referencias CPU de llama.cpp](../docs/RECURSOS.md#referencia-stories15m-q4_0). Con `--stories15m-compact` (o `/modelo stories15m-compact`), solo Q4_0 se conserva empaquetado en RAM: el clasificador Q8_0 y los vectores F32 se cargan como `Single`.
 
 ## cero-micro-es base (español)
 

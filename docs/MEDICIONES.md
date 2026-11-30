@@ -1,20 +1,24 @@
-# Hito 3 · Línea base en Windows x64
+# Mediciones del motor en Windows x64
 
 ## Cómo reproducirla
 
 Prepara [los GGUF Q4_0 de Stories260K y Stories15M](../models/README.md), compila en win64 según la [guía de compilación](COMPILAR.md) y, desde la raíz, ejecuta con Python 3.11+ x64:
 
 ```powershell
-python tools/medir_stories.py --twinbasic 0.15.1050 --repetitions 5 --output .\stories-medicion.json
+python tools/medir_stories.py --twinbasic 0.15.1050 --storage both --repetitions 5 --output .\stories-medicion.json
 ```
 
 Ajusta la versión al compilador usado. `--exe` admite la ruta del binario temporal y busca los modelos donde los buscaría el propio EXE. El [controlador](../tools/medir_stories.py) comprueba el SHA-256 de ambos GGUF, inicia un proceso nuevo por pasada, ejecuta un modelo a la vez y alterna el orden por ronda. Guarda la primera pasada aparte: **no es una medida en frío**, porque no se vacía la caché del sistema y la verificación de huellas ya leyó los archivos. Las medianas excluyen esa pasada.
 
 - **Misma carga de trabajo:** contexto asignado de 128 tokens, una secuencia, un hilo de inferencia, ocho IDs de entrada (`1 403 407 261 378 432 383 286`) y 24 pasos greedy completos. Son los mismos números, no las mismas piezas: los vocabularios son distintos. El benchmark no corta por EOS, para ejecutar exactamente el mismo número de pasos, y comprueba que los IDs producidos se repiten en todas las pasadas de cada modelo.
 - **Tiempos:** [el benchmark twinBASIC](../src/Sources/Benchmark.twin) usa `QueryPerformanceCounter`. Cronometra `OpenModel` (lectura, vocabulario, desempaquetado y entrega de la sesión), reserva KV, ocho llamadas a `Forward` del prompt y, por separado, 24 pares de `BestToken` + `Forward`. No cuenta arranque del EXE, tokenización, impresión, ni tiempo del monitor antes de la inferencia.
-- **Memoria:** se mide el **compromiso privado** del proceso, no el working set ni la caché de archivos. El pico de carga es `PeakPagefileUsage` de [Windows](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex), leído justo al terminar la carga; incluye el pequeño coste de arranque. El monitor habilita la inferencia después de ese punto y muestrea `PrivateUsage` con un intervalo objetivo de 2 ms, más lecturas internas inicial y final. Si no se supera el pico acumulado previo, el máximo de inferencia es el **mayor valor observado**, no una cota frente a picos submuestreados. Los bytes teóricos de pesos son los de `Data() As Single`; KV es `2 × capas × ancho_KV × contexto × 4`.
+- **Memoria:** se mide el **compromiso privado** del proceso, no el working set ni la caché de archivos. El pico de carga es `PeakPagefileUsage` de [Windows](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex), leído justo al terminar la carga; incluye el pequeño coste de arranque. El monitor habilita la inferencia después de ese punto y muestrea `PrivateUsage` con un intervalo objetivo de 2 ms, más lecturas internas inicial y final. Si no se supera el pico acumulado previo, el máximo de inferencia es el **mayor valor observado**, no una cota frente a picos submuestreados. Los bytes teóricos de pesos suman `Data() As Single` y, en la ruta compacta, `PackedQ4() As Byte`; KV es `2 × capas × ancho_KV × contexto × 4`.
 
 ## Resultados
+
+### Hito 3 · Línea base histórica
+
+Estos datos corresponden al ejecutable del commit `d431ed9`, antes de retirar la copia al activar el modelo. La comparación con y sin empaquetado del hito 4 usa un ejecutable nuevo para ambas rutas.
 
 29 de noviembre de 2026, AMD Ryzen 7 3800X (8 núcleos / 16 hilos), plan **AMD Ryzen Balanced**, 32 GiB instalados (31,91 GiB visibles; 21,30 GiB disponibles al inicio), Windows 10 Pro x64 22H2 (19045), twinBASIC 0.15.1050 y Python 3.14.3. Los dos modelos se ejecutaron con el mismo EXE. [Captura completa: huellas, contadores, duraciones, IDs y medianas](mediciones/stories-win64-2026-11-29.json).
 
@@ -30,7 +34,24 @@ Ajusta la versión al compilador usado. `--exe` admite la ruta del binario tempo
 
 Los picos y tiempos de las tablas son medianas de **cinco repeticiones**. El intervalo promedio de muestreo por ejecución tuvo mediana de 2,99 ms para Stories260K y 2,89 ms para Stories15M. La primera pasada observada, excluida de las medianas, dio respectivamente **14,062 ms** y **991,155 ms** de carga; **204,83** y **3,89 tok/s** de generación; y **4,75/3,63 MiB** y **196,95/103,87 MiB** de pico de carga/inferencia observado.
 
-Stories15M generó unas **52 veces más despacio** con este motor. Su pico de carga fue unos **93 MiB** mayor que el de inferencia, prácticamente el tamaño de su vector de pesos. El resultado es coherente con la [entrega `active = candidate`](../src/Sources/ModelSelection.twin#L43): durante el cambio de sesión se solapan ambos vectores. Para LFM3 no conviene replicar esta copia. Las cifras de velocidad no se extrapolan a LFM3 ni predicen cuánto acelerará o ralentizará un kernel compacto.
+Stories15M generó unas **52 veces más despacio** con este motor. Su pico de carga fue unos **93 MiB** mayor que el de inferencia, prácticamente el tamaño de su vector de pesos. El resultado es coherente con la asignación `active = candidate` que usaba esa versión: durante la entrega de la sesión se solapaban ambos vectores. Las cifras de velocidad no se extrapolan a LFM3.
+
+### Hito 4 · Q4_0 compacto frente a `Single`
+
+30 de noviembre de 2026, mismo Ryzen 7 3800X, Windows 10 Pro x64 (19045) y twinBASIC 0.15.1050 que en la línea base (18,31 GiB disponibles al arrancar la serie). Las cuatro configuraciones usaron el **mismo EXE, los mismos archivos por modelo y cinco repeticiones**, más una primera pasada excluida. En todas se produjeron los mismos 24 IDs greedy por modelo. [Captura completa](mediciones/stories-win64-q4-compacto-2026-11-30.json).
+
+| Modelo / ruta | Pesos residentes (bytes) | Pico carga (MiB) | Pico inferencia observado (MiB) | Carga (ms) | Prompt (tok/s) | Generación (tok/s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Stories260K · `Single` | 1.171.200 | 3,66 | 3,64 | 14,04 | 215,89 | 201,45 |
+| Stories260K · compacto | 356.320 | 2,83 | 2,80 | 8,74 | 109,56 | 106,54 |
+| Stories15M · `Single` | 97.630.848 | 111,04 | 103,51 | 996,92 | 3,85 | 3,82 |
+| Stories15M · compacto | 45.422.208 | 61,25 | 53,69 | 660,68 | 2,58 | 2,57 |
+
+Contexto 128; KV sin cambios: 163.840 y 1.769.472 bytes respectivamente. En las rutas compactas, los bloques Q4_0 ocupan 133.344 y 8.543.232 bytes respectivamente; el resto sigue como `Single`. Cadencia promedio de muestreo por ejecución: medianas de 2,89–2,97 ms. En Stories260K compacto, la caché puede elevar el pico durante la inferencia por encima del de carga de esa misma ejecución.
+
+Frente a `Single` **en el mismo EXE**, la ruta compacta reduce el pico de carga un **22,6 %** en Stories260K y un **44,8 %** en Stories15M. El pico observado en inferencia se reduce **22,9 %** y **48,1 %**, respectivamente. A cambio, este kernel escalar baja la velocidad de generación un **47,1 %** y un **32,8 %**. Se conserva la ruta `Single` como predeterminada y se selecciona la compacta con `-compact`.
+
+La [carga nueva](../src/Sources/ModelSelection.twin) escribe directamente en una ranura vacía y la consola la activa cambiando un índice, sin copiar los vectores. Eso beneficia a ambas rutas: el pico de Stories15M expandido bajó de 196,90 MiB (hito 3) a 111,04 MiB. Al cambiar de modelo en una consola que ya tiene otro abierto, pueden coexistir el anterior y el candidato hasta que termina la validación; el presupuesto de LFM3 supone arrancar sin otro modelo activo.
 
 ## Presupuesto provisional para LFM3
 
@@ -50,4 +71,4 @@ El [estimador](../tools/presupuestar_lfm3.py) solicita solo los 8.247.328 bytes 
 | Q4_0 compacto; solo Q6_K ensanchado a `Single` | 1,75 GiB | 1,89 GiB | 2,07 GiB |
 | Todo ensanchado a `Single` | 6,44 GiB | 6,59 GiB | 6,77 GiB |
 
-El pico estimado añade al almacenamiento residente el tensor empaquetado más grande (205,08 MiB) como buffer de lectura, y la reserva de 128 MiB. Una segunda copia del modelo durante la entrega de la sesión llevaría el caso todo F32 a **13,01 GiB**. El objetivo para la primera ejecución de LFM3 es **≤ 2,5 GiB de pico privado del proceso** y comenzar con **≥ 6 GiB** de RAM disponible y margen de compromiso; no implica que ya quepa en el cargador actual (acotado a 160 MiB de archivo y 128 MiB de pesos). Mantener una sola copia en memoria y validar el pico medido antes de intentar la integración completa.
+El pico estimado añade al almacenamiento residente el tensor empaquetado más grande (205,08 MiB) como buffer de lectura, y la reserva de 128 MiB. Una segunda copia del modelo durante la entrega de la sesión llevaría el caso todo F32 a **13,01 GiB**. El objetivo para la primera ejecución de LFM3 es **≤ 2,5 GiB de pico privado del proceso** y comenzar con **≥ 6 GiB** de RAM disponible y margen de compromiso; no implica que ya quepa en el cargador Stories (acotado a 160 MiB de archivo y 128 MiB de pesos residentes). El hito 4 elimina la copia extra al activar la sesión y confirma el ahorro de empaquetar Q4_0 en Stories. El escenario mixto de 2,07 GiB sigue dentro del presupuesto para un arranque sin otro modelo activo; falta decidir y verificar el manejo de Q6_K y medir el pico real de LFM3. No se aumentan aquí los límites del perfil ni se integra LFM3.

@@ -13,11 +13,11 @@ Tiznara es un experimento escrito en twinBASIC para Windows x64. La consola gene
 | Stories260K (inglés) | Checkpoint v0 + vocabulario separado | F32 (sin cuantizar) | Sin parámetro (predeterminado) | 1,057 MB | — |
 | Stories260K (inglés) | GGUF | F32 (sin cuantizar) | `--stories-gguf` | 1,185 MB | — |
 | Stories260K (inglés) | GGUF | F16 + F32 | `--stories-gguf-f16` | 0,601 MB | — |
-| Stories260K (inglés) | GGUF | Q4_0 + F32 | `--stories-gguf-q4_0` | 0,371 MB | Carga: 14,8 ms<br>Prompt: 218,62 tok/s<br>Generación: 203,98 tok/s<br>Pico privado: 4,78 / 3,63 MiB |
-| Stories15M (inglés) | GGUF | Q4_0 + Q8_0 + F32 | `--stories15m` | 19,077 MB | Carga: 989,3 ms<br>Prompt: 3,94 tok/s<br>Generación: 3,92 tok/s<br>Pico privado: 196,90 / 103,82 MiB |
+| Stories260K (inglés) | GGUF | Q4_0 + F32 | `--stories-gguf-q4_0`<br>`--stories-gguf-q4_0-compact` | 0,371 MB | Carga: 14,04 → 8,74 ms<br>Prompt: 215,89 → 109,56 tok/s<br>Generación: 201,45 → 106,54 tok/s<br>Pico privado de carga: 3,66 → 2,83 MiB<br>Pico observado en inferencia: 3,64 → 2,80 MiB |
+| Stories15M (inglés) | GGUF | Q4_0 + Q8_0 + F32 | `--stories15m`<br>`--stories15m-compact` | 19,077 MB | Carga: 996,92 → 660,68 ms<br>Prompt: 3,85 → 2,58 tok/s<br>Generación: 3,82 → 2,57 tok/s<br>Pico privado de carga: 111,04 → 61,25 MiB<br>Pico observado en inferencia: 103,51 → 53,69 MiB |
 | cero-micro-es base (español) | Checkpoint v0 + vocabulario separado | F32 (sin cuantizar) | `--cero` | 23,098 MB | — |
 
-El tamaño corresponde al archivo del modelo (1 MB = 1.000.000 bytes) y no incluye el vocabulario cuando va por separado. Los [resultados del benchmark](docs/MEDICIONES.md#resultados) son medianas de cinco repeticiones con el mismo ejecutable Windows x64 en un Ryzen 7 3800X. El pico privado se indica como carga / inferencia observada. «—» indica que no hay mediciones publicadas para esa variante.
+El tamaño corresponde al archivo del modelo (1 MB = 1.000.000 bytes) y no incluye el vocabulario cuando va por separado. Los [resultados del benchmark](docs/MEDICIONES.md#hito-4--q4_0-compacto-frente-a-single) son medianas de cinco repeticiones con el mismo ejecutable Windows x64 en un Ryzen 7 3800X. Las flechas indican **pesos expandidos a `Single` → Q4_0 compacto**; el archivo GGUF es el mismo. «—» indica que no hay mediciones publicadas para esa variante.
 
 Para cambiar de modelo dentro de la consola, usa `/modelo` con el nombre del parámetro sin los guiones iniciales (por ejemplo, `/modelo stories15m`). Para volver al checkpoint predeterminado, usa `/modelo stories`.
 

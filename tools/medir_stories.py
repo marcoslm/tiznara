@@ -23,9 +23,9 @@ DECODE = 24
 CONTEXT = 128
 FIXTURES = {
     'stories-gguf-q4_0': ('stories260K-q4_0.gguf', 'b4163279daf9f719421f27e91a658936119c70ad7ad1455267bc98b0165e105e',
-                          {'Q4_0': 32, 'F32': 16}, 1171200, 163840),
+                          {'Q4_0': 32, 'F32': 16}, 1171200, 133344, 163840),
     'stories15m': ('stories15M-q4_0.gguf', '66967fbece6dbe97886593fdbb73589584927e29119ec31f08090732d1861739',
-                   {'Q4_0': 43, 'Q8_0': 1, 'F32': 13}, 97630848, 1769472),
+                   {'Q4_0': 43, 'Q8_0': 1, 'F32': 13}, 97630848, 8543232, 1769472),
 }
 
 
@@ -103,10 +103,16 @@ def benchmark(win, exe, model):
         handle = None
         try:
             load = fields(lines.get(timeout=120), 'BENCH_LOAD')
-            require(load['version'] == 1 and load['model'] == model and load['clock_hz'] > 0, load)
+            require(load['version'] == 2 and load['model'] == model and load['clock_hz'] > 0, load)
             require(load['ctx'] == CONTEXT and load['ctx_model'] == CONTEXT and
                     load['prompt_ids'] == PROMPT and load['decode_steps'] == DECODE, load)
-            require((load['weights_bytes'], load['kv_bytes']) == FIXTURES[model][3:], load)
+            _, _, _, expanded, packed, kv = FIXTURES[model.removesuffix('-compact')]
+            # Cada bloque sustituye 32 Single por 18 bytes del GGUF.
+            if model.endswith('-compact'):
+                expected = expanded - (packed // 18) * (32 * 4 - 18), packed, kv
+            else:
+                expected = expanded, 0, kv
+            require((load['weights_bytes'], load['packed_q4_bytes'], load['kv_bytes']) == expected, load)
             require(0 < load['baseline_private'] <= load['baseline_peak'] <= load['load_peak'] and
                     load['weights_bytes'] <= load['load_private'] <= load['load_peak'], load)
 
@@ -170,6 +176,7 @@ def main():
     parser.add_argument('--exe', type=Path, default=ROOT / 'Build/Tiznara_win64.exe')
     parser.add_argument('--twinbasic', required=True, help='Versión de twinBASIC que compiló el EXE')
     parser.add_argument('--repetitions', type=int, default=5)
+    parser.add_argument('--storage', choices=('both', 'single', 'compact'), default='both')
     parser.add_argument('--output', required=True, type=Path, help='JSON de salida (no se sobrescribe)')
     args = parser.parse_args()
     require(args.repetitions >= 3, 'Se requieren al menos tres repeticiones, además de la primera pasada')
@@ -178,14 +185,16 @@ def main():
     win = Windows()
     root = exe.parent if (exe.parent / 'models').is_dir() else exe.parent.parent
     models = {}
-    for model, (name, expected, kinds, _, _) in FIXTURES.items():
+    for model, (name, expected, kinds, *_) in FIXTURES.items():
         path = root / 'models' / name
         require(digest(path) == expected, f'SHA-256 inesperado de {name}')
-        models[model] = {'file': name, 'file_bytes': path.stat().st_size, 'sha256': expected, 'tensor_types': kinds,
-                         'runs': []}
-    data = {'version': 1, 'started_at': datetime.now().astimezone().isoformat(timespec='seconds'), 'host': win.host(),
+        for storage in ('single', 'compact') if args.storage == 'both' else (args.storage,):
+            key = model + '-compact' if storage == 'compact' else model
+            models[key] = {'file': name, 'file_bytes': path.stat().st_size, 'sha256': expected,
+                           'tensor_types': kinds, 'storage': storage, 'runs': []}
+    data = {'version': 2, 'started_at': datetime.now().astimezone().isoformat(timespec='seconds'), 'host': win.host(),
             'exe': {'name': exe.name, 'sha256': digest(exe), 'twinbasic': args.twinbasic},
-            'config': {'prompt_ids': PROMPT, 'decode_steps': DECODE, 'context': CONTEXT,
+            'config': {'prompt_ids': PROMPT, 'decode_steps': DECODE, 'context': CONTEXT, 'storage': args.storage,
                        'samples_target_ms': int(INTERVAL * 1000), 'repetitions': args.repetitions}, 'models': models}
     names = list(models)
     for round_no in range(args.repetitions + 1):
@@ -199,6 +208,10 @@ def main():
             else:
                 require(row['decoded_ids'] == models[model]['first']['decoded_ids'], 'IDs greedy no reproducibles')
                 models[model]['runs'].append(row)
+    if args.storage == 'both':
+        for model in FIXTURES:
+            require(models[model]['first']['decoded_ids'] == models[model + '-compact']['first']['decoded_ids'],
+                    f'Los IDs greedy difieren entre rutas: {model}')
     for entry in models.values():
         runs = entry['runs']
         entry['median'] = {key: median(run[key] for run in runs) for key in

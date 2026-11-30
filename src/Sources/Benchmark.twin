@@ -37,7 +37,11 @@ Module Benchmark
     ' Protocolo con tools/medir_stories.py. No hay tokenización ni salida de texto
     ' dentro de las fases cronometradas. OpenModel y Forward son los de consola.
     Public Sub BenchmarkModel(ByVal name As String)
-        If name <> "stories-gguf-q4_0" And name <> "stories15m" Then Err.Raise 5, , "Uso: --bench stories-gguf-q4_0|stories15m (ver tools/medir_stories.py)"
+        Select Case name
+            Case "stories-gguf-q4_0", "stories15m", "stories-gguf-q4_0-compact", "stories15m-compact"
+            Case Else
+                Err.Raise 5, , "Uso: --bench stories-gguf-q4_0|stories15m (admite -compact; ver tools/medir_stories.py)"
+        End Select
         Dim frequency As LongLong
         If QueryPerformanceFrequency(frequency) = 0 Then Err.Raise 5, , "No se pudo leer la frecuencia del reloj"
         Dim active As ModelSession, initial As ProcessMemoryCountersEx, loaded As ProcessMemoryCountersEx
@@ -53,10 +57,11 @@ Module Benchmark
         If CacheCapacity > cfg.ContextLength Or UBound(prompt) + 1 + DecodeSteps > CacheCapacity Then Err.Raise 5, , "Contexto insuficiente para el benchmark"
         Dim weights As LongLong = (CLngLng(UBound(active.Model.Data)) + 1) * LenB(active.Model.Data(0))
         Dim kv As LongLong = CLngLng(cfg.LayerCount) * cfg.KeyWidth * CacheCapacity * 2 * LenB(active.Model.Data(0))
-        PrintLine "BENCH_LOAD model=" & name & " version=1 clock_hz=" & frequency & " load_ticks=" & loadTicks & _
+        Dim packed As Long = active.Model.PackedQ4Bytes
+        PrintLine "BENCH_LOAD model=" & name & " version=2 clock_hz=" & frequency & " load_ticks=" & loadTicks & _
                   " baseline_private=" & initial.PrivateUsage & " baseline_peak=" & initial.PeakPagefileUsage & _
                   " load_private=" & loaded.PrivateUsage & " load_peak=" & loaded.PeakPagefileUsage & _
-                  " weights_bytes=" & weights & " kv_bytes=" & kv & " ctx_model=" & cfg.ContextLength & _
+                  " weights_bytes=" & (weights + packed) & " packed_q4_bytes=" & packed & " kv_bytes=" & kv & " ctx_model=" & cfg.ContextLength & _
                   " ctx=" & CacheCapacity & " prompt_ids=" & BenchPrompt & " decode_steps=" & DecodeSteps
         ' El monitor inicia la siguiente fase solo después de recoger el pico de carga.
         Dim command As String

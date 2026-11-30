@@ -65,6 +65,12 @@ Module Gguf
         Bytes As Long
     End Type
 
+    Private Type WeightLayout
+        Singles As LongLong
+        PackedBytes As LongLong
+        KeepQ4 As Boolean
+    End Type
+
     ' Estas llamadas mantienen las posiciones en 64 bits, también en win32.
     Private Declare PtrSafe Function CreateFileW Lib "kernel32" (ByVal fileName As LongPtr, ByVal access As Long, ByVal shareMode As Long, ByVal security As LongPtr, ByVal creation As Long, ByVal flags As Long, ByVal templateFile As LongPtr) As LongPtr
     Private Declare PtrSafe Function GetFileSizeEx Lib "kernel32" (ByVal handle As LongPtr, ByRef size As LongLong) As Long
@@ -78,12 +84,12 @@ Module Gguf
         OpenGguf path, info, unused, unusedVocab, False
     End Sub
 
-    Public Sub LoadStoriesGguf(ByVal path As String, ByRef model As LlamaModel, ByRef vocab As Vocabulary)
+    Public Sub LoadStoriesGguf(ByVal path As String, ByRef model As LlamaModel, ByRef vocab As Vocabulary, Optional ByVal keepQ4 As Boolean = False)
         Dim info As GgufInfo
-        OpenGguf path, info, model, vocab, True
+        OpenGguf path, info, model, vocab, True, keepQ4
     End Sub
 
-    Private Sub OpenGguf(ByVal path As String, ByRef info As GgufInfo, ByRef model As LlamaModel, ByRef vocab As Vocabulary, ByVal loadWeights As Boolean)
+    Private Sub OpenGguf(ByVal path As String, ByRef info As GgufInfo, ByRef model As LlamaModel, ByRef vocab As Vocabulary, ByVal loadWeights As Boolean, Optional ByVal keepQ4 As Boolean = False)
         Dim source As GgufFile
         Dim parsed As GgufInfo
         On Error GoTo ReadFailed
@@ -143,7 +149,7 @@ Module Gguf
         If loadWeights Then
             Dim cfg As LlamaConfig = ReadStoriesConfig(parsed)
             ReadStoriesVocabulary source, parsed, cfg.VocabularySize, vocab
-            ReadStoriesWeights source, parsed, cfg, model
+            ReadStoriesWeights source, parsed, cfg, model, keepQ4
         Else
             info = parsed
         End If
@@ -279,26 +285,34 @@ ReadFailed:
         IndexStoriesVocabulary vocab
     End Sub
 
-    Private Sub ReadStoriesWeights(ByRef source As GgufFile, ByRef info As GgufInfo, ByRef cfg As LlamaConfig, ByRef model As LlamaModel)
-        Dim plan() As WeightRead
+    Private Sub ReadStoriesWeights(ByRef source As GgufFile, ByRef info As GgufInfo, ByRef cfg As LlamaConfig, ByRef model As LlamaModel, ByVal keepQ4 As Boolean)
+        Dim plan() As WeightRead, layout As WeightLayout
         ReDim plan(0 To info.TensorCount - 1)
-        Dim cursor As LongLong, w As Long = cfg.Width, h As Long = cfg.HiddenWidth, k As Long = cfg.KeyWidth
-        Dim layers As Long = cfg.LayerCount
+        layout.KeepQ4 = keepQ4
+        Dim w As Long = cfg.Width, h As Long = cfg.HiddenWidth, k As Long = cfg.KeyWidth
         model.Config = cfg
-        model.Embedding = PlanGroup(info, plan, cursor, "token_embd", w, cfg.VocabularySize)
-        model.FinalNorm = PlanGroup(info, plan, cursor, "output_norm", w, 0)
-        ' Llama comparte el embedding solo si falta por completo output.weight.
+        model.Embedding = PlanWeight(info, plan, layout, "token_embd.weight", w, cfg.VocabularySize)
+        model.FinalNorm = PlanWeight(info, plan, layout, "output_norm.weight", w, 0)
+        ' Llama comparte la ubicación, incluida la del bloque Q4_0 si procede.
         model.Classifier = model.Embedding
-        If TensorIndex(info, "output.weight") >= 0 Then model.Classifier = PlanGroup(info, plan, cursor, "output", w, cfg.VocabularySize)
-        model.AttentionNorm = PlanGroup(info, plan, cursor, "attn_norm", w, 0, layers)
-        model.Query = PlanGroup(info, plan, cursor, "attn_q", w, w, layers)
-        model.Key = PlanGroup(info, plan, cursor, "attn_k", w, k, layers)
-        model.Value = PlanGroup(info, plan, cursor, "attn_v", w, k, layers)
-        model.AttentionOutput = PlanGroup(info, plan, cursor, "attn_output", w, w, layers)
-        model.FeedForwardNorm = PlanGroup(info, plan, cursor, "ffn_norm", w, 0, layers)
-        model.Gate = PlanGroup(info, plan, cursor, "ffn_gate", w, h, layers)
-        model.Down = PlanGroup(info, plan, cursor, "ffn_down", h, w, layers)
-        model.Up = PlanGroup(info, plan, cursor, "ffn_up", w, h, layers)
+        If TensorIndex(info, "output.weight") >= 0 Then model.Classifier = PlanWeight(info, plan, layout, "output.weight", w, cfg.VocabularySize)
+        ReDim model.Layers(0 To cfg.LayerCount - 1)
+        Dim layer As Long
+        For layer = 0 To cfg.LayerCount - 1
+            Dim prefix As String = "blk." & layer & "."
+            With model.Layers(layer)
+                .AttentionNorm = PlanWeight(info, plan, layout, prefix & "attn_norm.weight", w, 0)
+                .Query = PlanWeight(info, plan, layout, prefix & "attn_q.weight", w, w)
+                .Key = PlanWeight(info, plan, layout, prefix & "attn_k.weight", w, k)
+                .Value = PlanWeight(info, plan, layout, prefix & "attn_v.weight", w, k)
+                .AttentionOutput = PlanWeight(info, plan, layout, prefix & "attn_output.weight", w, w)
+                .FeedForwardNorm = PlanWeight(info, plan, layout, prefix & "ffn_norm.weight", w, 0)
+                .Gate = PlanWeight(info, plan, layout, prefix & "ffn_gate.weight", w, h)
+                .Down = PlanWeight(info, plan, layout, prefix & "ffn_down.weight", h, w)
+                .Up = PlanWeight(info, plan, layout, prefix & "ffn_up.weight", w, h)
+            End With
+        Next
+        If keepQ4 And layout.PackedBytes = 0 Then Err.Raise 5, , "La ruta compacta necesita al menos un tensor Q4_0"
 
         ' Valida todos los rangos antes de reservar y no presupone orden en disco.
         Dim i As Long, j As Long
@@ -313,7 +327,9 @@ ReadFailed:
             Next
         Next
 
-        ReDim model.Data(0 To CLng(cursor) - 1)
+        ReDim model.Data(0 To CLng(layout.Singles) - 1)
+        model.PackedQ4Bytes = CLng(layout.PackedBytes)
+        If model.PackedQ4Bytes > 0 Then ReDim model.PackedQ4(0 To model.PackedQ4Bytes - 1)
         For i = 0 To info.TensorCount - 1
             Dim name As String = info.Tensors(i).Name
             Dim target As Long = plan(i).Target
@@ -323,8 +339,20 @@ ReadFailed:
                     ReadBytes source, VarPtr(model.Data(target)), plan(i).Bytes
                 Case 1 ' GGML_TYPE_F16
                     ReadHalfWeights source, model.Data, target, plan(i).Values, name
-                Case 2, 8 ' GGML_TYPE_Q4_0, GGML_TYPE_Q8_0
-                    ReadQuantWeights source, model.Data, plan(i), name, info.Tensors(i).TypeCode = 8
+                Case 2 ' GGML_TYPE_Q4_0
+                    If target < 0 Then
+                        Dim first As Long = Not target
+                        ReadBytes source, VarPtr(model.PackedQ4(first)), plan(i).Bytes
+                        ' Valida antes de activar el modelo, incluidas las filas no usadas.
+                        Dim at As Long
+                        For at = first To first + plan(i).Bytes - 1 Step Q4BlockBytes
+                            If (model.PackedQ4(at + 1) And &H7C) = &H7C Then Err.Raise 5, , "Escala Q4_0 no finita: " & name
+                        Next
+                    Else
+                        ReadQuantWeights source, model.Data, plan(i), name, False
+                    End If
+                Case 8 ' GGML_TYPE_Q8_0: sigue expandiéndose a Single.
+                    ReadQuantWeights source, model.Data, plan(i), name, True
             End Select
         Next
     End Sub
@@ -340,44 +368,46 @@ ReadFailed:
         Next
     End Function
 
-    Private Function PlanGroup(ByRef info As GgufInfo, ByRef plan() As WeightRead, ByRef cursor As LongLong, ByVal stem As String, ByVal cols As Long, ByVal rows As Long, Optional ByVal layers As Long = 0) As Long
-        PlanGroup = CLng(cursor)
+    Private Function PlanWeight(ByRef info As GgufInfo, ByRef plan() As WeightRead, ByRef layout As WeightLayout, ByVal name As String, ByVal cols As Long, ByVal rows As Long) As Long
         Dim elements As LongLong = cols, rank As Long = 1
         If rows > 0 Then
             elements = CLngLng(cols) * rows
             rank = 2
         End If
-        Dim count As Long = layers
-        If count = 0 Then count = 1
-        Dim layer As Long
-        For layer = 0 To count - 1
-            Dim name As String = stem & ".weight"
-            If layers > 0 Then name = "blk." & layer & "." & name
-            Dim i As Long = TensorIndex(info, name)
-            If i < 0 Then Err.Raise 5, , "Falta tensor: " & name
-            If cursor + elements > MaxWeightValues Then Err.Raise 5, , "Pesos fuera del límite de memoria: " & name
-            Dim bytes As LongLong
-            With info.Tensors(i)
-                ' ne[0] de GGML es la fila contigua, número de columnas de MatVec.
-                If .Rank <> rank Or .Dimensions(0) <> cols Or .Dimensions(1) <> rows Then Err.Raise 5, , "Forma incompatible: " & name
-                Select Case .TypeCode
-                    Case 0: bytes = 4 * elements
-                    Case 1: bytes = 2 * elements
-                    Case 2
-                        If rank <> 2 Or cols Mod Q4BlockValues <> 0 Then Err.Raise 5, , "Fila Q4_0 incompatible: " & name
-                        bytes = (elements \ Q4BlockValues) * Q4BlockBytes
-                    Case 8
-                        If rank <> 2 Or cols Mod Q8BlockValues <> 0 Then Err.Raise 5, , "Fila Q8_0 incompatible: " & name
-                        bytes = (elements \ Q8BlockValues) * Q8BlockBytes
-                    Case Else
-                        Err.Raise 5, , "Tipo de peso no admitido: " & name & " (" & .TypeCode & ")"
-                End Select
-            End With
-            plan(i).Values = CLng(elements)
-            plan(i).Target = CLng(cursor)
-            plan(i).Bytes = CLng(bytes) ' Como máximo 4 * MaxWeightValues.
-            cursor = cursor + elements
-        Next
+        Dim i As Long = TensorIndex(info, name)
+        If i < 0 Then Err.Raise 5, , "Falta tensor: " & name
+        Dim packed As Boolean = (layout.KeepQ4 And info.Tensors(i).TypeCode = 2)
+        If Not packed And layout.Singles + elements > MaxWeightValues Then Err.Raise 5, , "Pesos fuera del límite de memoria: " & name
+        Dim bytes As LongLong
+        With info.Tensors(i)
+            ' ne[0] de GGML es la fila contigua, número de columnas de MatVec.
+            If .Rank <> rank Or .Dimensions(0) <> cols Or .Dimensions(1) <> rows Then Err.Raise 5, , "Forma incompatible: " & name
+            Select Case .TypeCode
+                Case 0: bytes = 4 * elements
+                Case 1: bytes = 2 * elements
+                Case 2
+                    If rank <> 2 Or cols Mod Q4BlockValues <> 0 Then Err.Raise 5, , "Fila Q4_0 incompatible: " & name
+                    bytes = (elements \ Q4BlockValues) * Q4BlockBytes
+                Case 8
+                    If rank <> 2 Or cols Mod Q8BlockValues <> 0 Then Err.Raise 5, , "Fila Q8_0 incompatible: " & name
+                    bytes = (elements \ Q8BlockValues) * Q8BlockBytes
+                Case Else
+                    Err.Raise 5, , "Tipo de peso no admitido: " & name & " (" & .TypeCode & ")"
+            End Select
+        End With
+        Dim target As Long
+        If packed Then
+            target = Not CLng(layout.PackedBytes)
+            layout.PackedBytes = layout.PackedBytes + bytes
+        Else
+            target = CLng(layout.Singles)
+            layout.Singles = layout.Singles + elements
+        End If
+        If 4 * layout.Singles + layout.PackedBytes > 4& * MaxWeightValues Then Err.Raise 5, , "Pesos fuera del límite de memoria: " & name
+        plan(i).Values = CLng(elements)
+        plan(i).Target = target
+        plan(i).Bytes = CLng(bytes)
+        Return target
     End Function
 
     Private Sub ReadHalfWeights(ByRef source As GgufFile, ByRef data() As Single, ByVal cursor As Long, ByVal count As Long, ByVal name As String)

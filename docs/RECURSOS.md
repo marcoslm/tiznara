@@ -60,6 +60,14 @@ python tools/preparar_stories_q4_0.py $codec --checkpoint $v0 --blocks reference
 
 SHA-256 del GGUF generado: `b4163279daf9f719421f27e91a658936119c70ad7ad1455267bc98b0165e105e`. De los bloques: `d00ea3558e23b82ea27a388dd1bb15b4ae39d93b680447497d312e3f9d34d332`. De la referencia de logits: `2e20cc7eb4c367c070497bc8022447c7947254f2c4050984678a266668abbacb`.
 
+### Producto escalar con Q4_0 compacto
+
+La [ruta Q4_0 compacta](../src/Sources/Transformer.twin) usa el mismo orden que `dequantize_row_q4_0`: `qs[i] & 0x0f` ocupa la primera mitad del bloque y `qs[i] >> 4` la segunda. En twinBASIC se aplica `(nibble - 8) * escala` al llenar un temporal de 32 `Single`; a continuación se multiplica y acumula en `Single` recorriendo las columnas en el mismo orden que la ruta expandida. A diferencia del producto cuantizado de GGML con activaciones en Q8_0, este kernel **no cuantiza las activaciones**. No hay ensamblador, vectorización ni mapeo de archivo en esta ruta.
+
+El [cargador](../src/Sources/Gguf.twin) conserva cada bloque de 18 bytes tal como está en disco, valida todas sus escalas F16 al cargar y mantiene las ubicaciones por tensor y capa. Los índices no negativos apuntan al vector `Single`; para Q4_0, `Not ubicación` recupera el desplazamiento en bytes. Así, si falta `output.weight`, la salida puede compartir la ubicación del embedding compacto sin duplicarlo. Q8_0, F16 y F32 siguen el camino de `Single`.
+
+`--test-q4-rows` construye dos filas de 64 columnas con los [cuatro bloques de GGML](../reference/q4_0-blocks.bin), a partir de un desplazamiento no nulo. Coteja la lectura de las dos filas de embedding y ambos productos con los mismos datos expandidos. `--test-q4-parity` compara todos los logits en las secuencias fijas: 4.096 de Stories260K y 160.000 de Stories15M. El [verificador](../tools/verificar_q4_compacto.py) comprueba también las referencias externas, la salida compartida, las escalas incompatibles, una proyección Q F32 en una sola capa entre capas Q4_0 y la paridad del texto completo en consola.
+
 ## Referencia Stories15M Q4_0
 
 Usa el [GGUF little-endian fijado](../models/README.md#stories15m-mixto-q4_0q8_0f32-inglés). La [auditoría](../tools/auditar_stories15m.py) compara los 20 metadatos y los 57 descriptores (nombre, forma, tipo y ambos offsets) de `--gguf` con [`GGUFReader`](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/gguf-py/gguf/gguf_reader.py). El cotejo de arrays del inspector abarca tipo y longitud; el lector de referencia también comprueba sus contenidos. Cabecera v3, alineación 32, datos en el byte 727136.

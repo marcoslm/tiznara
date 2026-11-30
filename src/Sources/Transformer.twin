@@ -43,50 +43,89 @@ Module Transformer
         Dim channel As Long
         Dim layer As Long
 
-        For channel = 0 To width - 1
-            x(channel) = model.Data(model.Embedding + tokenId * width + channel)
-        Next
+        ReadEmbeddingRow model, tokenId, x
 
         For layer = 0 To config.LayerCount - 1
-            ' Las capas tienen la misma forma y cada una toma sus propios pesos.
-            Dim normOffset As Long = layer * width
-            Dim squareOffset As Long = layer * width * width
-            Dim keyOffset As Long = layer * width * keyWidth
-            Dim mlpOffset As Long = layer * width * hidden
+            ' El cargador asigna la ubicación de cada tensor por capa.
             Dim cacheLayer As Long = layer * state.Capacity * keyWidth
             Dim cachePosition As Long = cacheLayer + state.Position * keyWidth
 
-            RmsNormalize x, model.Data, model.AttentionNorm + normOffset, config.NormEpsilon, normalized
-            MatVec model.Data, model.Query + squareOffset, normalized, query
-            MatVec model.Data, model.Key + keyOffset, normalized, key
-            MatVec model.Data, model.Value + keyOffset, normalized, value
-            ApplyRoPE query, config.HeadWidth, state.Position
-            ApplyRoPE key, config.HeadWidth, state.Position
-            For channel = 0 To keyWidth - 1
-                state.Keys(cachePosition + channel) = key(channel)
-                state.Values(cachePosition + channel) = value(channel)
-            Next
-            Attention config, state, cacheLayer, query, attended
-            MatVec model.Data, model.AttentionOutput + squareOffset, attended, projected
-            AddResidual x, projected
+            With model.Layers(layer)
+                RmsNormalize x, model.Data, .AttentionNorm, config.NormEpsilon, normalized
+                MatVec model, .Query, normalized, query
+                MatVec model, .Key, normalized, key
+                MatVec model, .Value, normalized, value
+                ApplyRoPE query, config.HeadWidth, state.Position
+                ApplyRoPE key, config.HeadWidth, state.Position
+                For channel = 0 To keyWidth - 1
+                    state.Keys(cachePosition + channel) = key(channel)
+                    state.Values(cachePosition + channel) = value(channel)
+                Next
+                Attention config, state, cacheLayer, query, attended
+                MatVec model, .AttentionOutput, attended, projected
+                AddResidual x, projected
 
-            RmsNormalize x, model.Data, model.FeedForwardNorm + normOffset, config.NormEpsilon, normalized
-            MatVec model.Data, model.Gate + mlpOffset, normalized, gate
-            MatVec model.Data, model.Up + mlpOffset, normalized, up
-            For channel = 0 To hidden - 1
-                gate(channel) = gate(channel) / (1! + Exp(-gate(channel))) * up(channel)
-            Next
-            MatVec model.Data, model.Down + mlpOffset, gate, projected
-            AddResidual x, projected
+                RmsNormalize x, model.Data, .FeedForwardNorm, config.NormEpsilon, normalized
+                MatVec model, .Gate, normalized, gate
+                MatVec model, .Up, normalized, up
+                For channel = 0 To hidden - 1
+                    gate(channel) = gate(channel) / (1! + Exp(-gate(channel))) * up(channel)
+                Next
+                MatVec model, .Down, gate, projected
+                AddResidual x, projected
+            End With
         Next
 
         RmsNormalize x, model.Data, model.FinalNorm, config.NormEpsilon, normalized
         ReDim logits(0 To config.VocabularySize - 1)
-        MatVec model.Data, model.Classifier, normalized, logits
+        MatVec model, model.Classifier, normalized, logits
         state.Position = state.Position + 1
     End Sub
 
-    Private Sub MatVec(ByRef weights() As Single, ByVal offset As Long, ByRef inputVector() As Single, ByRef result() As Single)
+    Public Sub ReadEmbeddingRow(ByRef model As LlamaModel, ByVal tokenId As Long, ByRef result() As Single)
+        Dim width As Long = model.Config.Width, col As Long
+        If model.Embedding >= 0 Then
+            Dim start As Long = model.Embedding + tokenId * width
+            For col = 0 To width - 1
+                result(col) = model.Data(start + col)
+            Next
+        Else
+            Dim at As Long = (Not model.Embedding) + tokenId * (width \ Q4BlockValues) * Q4BlockBytes
+            For col = 0 To width - 1 Step Q4BlockValues
+                DecodeQ4Block model.PackedQ4, at, result, col, "token_embd.weight"
+                at = at + Q4BlockBytes
+            Next
+        End If
+    End Sub
+
+    Public Sub MatVec(ByRef model As LlamaModel, ByVal location As Long, ByRef inputVector() As Single, ByRef result() As Single)
+        If location >= 0 Then
+            MatVecSingle model.Data, location, inputVector, result
+        Else
+            MatVecQ4 model.PackedQ4, Not location, inputVector, result
+        End If
+    End Sub
+
+    Private Sub MatVecQ4(ByRef packed() As Byte, ByVal start As Long, ByRef inputVector() As Single, ByRef result() As Single)
+        Dim columns As Long = UBound(inputVector) + 1
+        Dim row As Long, col As Long, i As Long
+        Dim block(0 To Q4BlockValues - 1) As Single
+        Dim at As Long = start
+        For row = 0 To UBound(result)
+            Dim total As Single = 0!
+            For col = 0 To columns - 1 Step Q4BlockValues
+                DecodeQ4Block packed, at, block, 0, "producto Q4_0"
+                ' Conserva orden de columnas y redondeo de pesos del camino Single.
+                For i = 0 To Q4BlockValues - 1
+                    total = total + block(i) * inputVector(col + i)
+                Next
+                at = at + Q4BlockBytes
+            Next
+            result(row) = total
+        Next
+    End Sub
+
+    Private Sub MatVecSingle(ByRef weights() As Single, ByVal offset As Long, ByRef inputVector() As Single, ByRef result() As Single)
         Dim columns As Long = UBound(inputVector) + 1
         Dim row As Long
         Dim column As Long

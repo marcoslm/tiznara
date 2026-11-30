@@ -11,8 +11,28 @@ Module MainModule
             Exit Sub
         End If
         Const test15M As String = "--test-stories15m"
+        Const test15MCompact As String = "--test-stories15m-compact"
+        Const test260KCompact As String = "--test-gguf-q4_0-compact"
+        If args = test15MCompact Or Left$(args, Len(test15MCompact) + 1) = test15MCompact & " " Then
+            TestStories15M Trim$(Mid$(rawArgs, Len(test15MCompact) + 1)), True
+            Exit Sub
+        End If
         If args = test15M Or Left$(args, Len(test15M) + 1) = test15M & " " Then
             TestStories15M Trim$(Mid$(rawArgs, Len(test15M) + 1))
+            Exit Sub
+        End If
+        If args = test260KCompact Or Left$(args, Len(test260KCompact) + 1) = test260KCompact & " " Then
+            TestStoriesGguf Trim$(Mid$(rawArgs, Len(test260KCompact) + 1)), False, "Q4_0", True
+            Exit Sub
+        End If
+        If args = "--test-q4-rows" Or args = "--test-q4-parity" Then
+            On Error GoTo LaunchFailed
+            If args = "--test-q4-rows" Then
+                VerifyQ4Rows
+            Else
+                VerifyQ4Parity "stories-gguf-q4_0"
+                VerifyQ4Parity "stories15m"
+            End If
             Exit Sub
         End If
         If args = "--test-vocab-gguf" Then
@@ -41,15 +61,19 @@ Module MainModule
         End If
         Dim name As String = "stories"
         If args = "--cero" Or args = "--test-cero" Then name = "cero"
-        If args = "--stories-gguf" Or args = "--stories-gguf-f16" Or args = "--stories-gguf-q4_0" Or args = "--stories15m" Then name = Mid$(args, 3)
-        Dim active As ModelSession
+        Select Case args
+            Case "--stories-gguf", "--stories-gguf-f16", "--stories-gguf-q4_0", "--stories15m", _
+                 "--stories-gguf-q4_0-compact", "--stories15m-compact"
+                name = Mid$(args, 3)
+        End Select
+        Dim sessions(0 To 1) As ModelSession
         On Error GoTo LaunchFailed
-        OpenModel name, active
-        DescribeModel active
+        OpenModel name, sessions(0)
+        DescribeModel sessions(0)
         If App.IsInIDE Or args = "--test" Or args = "--test-cero" Or Not HasStandardInput() Then
-            VerifyCurrentModel active
+            VerifyCurrentModel sessions(0)
         Else
-            RunConsole active
+            RunConsole sessions
         End If
         Exit Sub
 LaunchFailed:
@@ -57,11 +81,11 @@ LaunchFailed:
         If Not App.IsInIDE Then ExitProcess 1
     End Sub
 
-    Private Sub TestStories15M(ByVal path As String)
+    Private Sub TestStories15M(ByVal path As String, Optional ByVal keepQ4 As Boolean = False)
         On Error GoTo TestFailed
         If Len(path) >= 2 And Left$(path, 1) = """" And Right$(path, 1) = """" Then path = Mid$(path, 2, Len(path) - 2)
         Dim active As ModelSession
-        OpenStories15M path, active
+        OpenStories15M path, active, keepQ4
         DescribeModel active
         VerifyCurrentModel active
         Exit Sub
@@ -70,7 +94,7 @@ TestFailed:
         If Not App.IsInIDE Then ExitProcess 1
     End Sub
 
-    Private Sub TestStoriesGguf(ByVal path As String, Optional ByVal compareVocab As Boolean = False, Optional ByVal profile As String = "F32")
+    Private Sub TestStoriesGguf(ByVal path As String, Optional ByVal compareVocab As Boolean = False, Optional ByVal profile As String = "F32", Optional ByVal keepQ4 As Boolean = False)
         On Error GoTo TestFailed
         Dim root As String = App.Path
         Dim stem As String = "stories260K"
@@ -83,7 +107,7 @@ TestFailed:
         If Len(path) >= 2 And Left$(path, 1) = """" And Right$(path, 1) = """" Then path = Mid$(path, 2, Len(path) - 2)
         Dim model As LlamaModel
         Dim vocab As Vocabulary
-        LoadStoriesGguf path, model, vocab
+        LoadStoriesGguf path, model, vocab, keepQ4
         If vocab.IsStoriesSpm Then Err.Raise 5, , "Usa --test-stories15m para el vocabulario de 32000 piezas"
         If compareVocab Then
             Dim baseline As Vocabulary
@@ -95,7 +119,9 @@ TestFailed:
             PrintLine "OK | 512 piezas y puntuaciones | vocabulario GGUF frente a v0"
             Exit Sub
         End If
-        PrintLine "Stories260K GGUF " & profile & " | contexto " & model.Config.ContextLength
+        Dim label As String = "Stories260K GGUF " & profile & " | contexto " & model.Config.ContextLength
+        If keepQ4 Then label = label & " | Q4_0 compacto"
+        PrintLine label
         VerifyLogits model, root & reference
         Exit Sub
 TestFailed:

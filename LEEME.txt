@@ -19,6 +19,10 @@ Para «Once upon a time», los IDs de este modelo son 1 9038 2501 263 931.
 El contexto es de 128 tokens: la entrada admite hasta 127, para dejar lugar
 al menos a uno de continuación.
 
+Para conservar Q4_0 compacto en RAM, usa --stories-gguf-q4_0-compact o
+--stories15m-compact, o añade -compact al nombre tras /modelo. Es el mismo
+GGUF: los comandos sin ese sufijo expanden todos los pesos a Single.
+
 Abre Build\Tiznara_win64.exe. Escribe el inicio de un cuento en
 inglés y pulsa Intro. Por ejemplo, escribe «Once upon a time». La consola
 muestra sus IDs y hasta 64 tokens de continuación, como IDs y como texto.
@@ -55,6 +59,9 @@ los logits y --test-q4-blocks verifica cuatro bloques frente a GGML.
 --test-stories15m compara los 160.000 logits con cada una de las dos
 referencias CPU de llama.cpp: pesos desempaquetados a F32 y GGUF cuantizado.
 Muestra error máximo, RMS y ganadores. Acepta una ruta GGUF opcional.
+--test-gguf-q4_0-compact y --test-stories15m-compact cotejan las mismas
+referencias; --test-q4-rows coteja filas y --test-q4-parity compara todos los
+logits de ambas rutas sobre las secuencias de referencia de los dos modelos.
 
 Para verificar logits, inspector y paridad de generación en consola, ejecuta
 .\tools\verificar.ps1 desde la raíz.
@@ -62,9 +69,9 @@ Para verificar logits, inspector y paridad de generación en consola, ejecuta
 Medición de rendimiento
 
 Con los GGUF Q4_0 de Stories260K y Stories15M, el controlador mide carga,
-procesamiento del prompt, generación y pico privado de ambos modelos:
+procesamiento del prompt, generación y pico privado en las dos rutas:
 
-  python tools/medir_stories.py --twinbasic 0.15.1050 --output stories-medicion.json
+  python tools/medir_stories.py --twinbasic 0.15.1050 --storage both --output stories-medicion.json
 
 Consulta docs/MEDICIONES.md para reproducir e interpretar la línea base.
 

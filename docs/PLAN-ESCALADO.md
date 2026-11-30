@@ -1,6 +1,6 @@
 # Plan de escalado de Tiznara
 
-El primer objetivo es generar con **Stories15M Q4_0** y medir el coste de escalar el motor Llama. El objetivo posterior es ejecutar **LFM3-1.7B de texto en Q4_0** en twinBASIC. Los hitos 1–3 están verificados; los hitos 4–6 están pendientes. Los resultados y las regresiones existentes están en [DESARROLLO.md](../DESARROLLO.md).
+El primer objetivo es generar con **Stories15M Q4_0** y medir el coste de escalar el motor Llama. El objetivo posterior es ejecutar **LFM3-1.7B de texto en Q4_0** en twinBASIC. Los hitos 1–4 están verificados; los hitos 5 y 6 están pendientes. Los resultados y las regresiones existentes están en [DESARROLLO.md](../DESARROLLO.md).
 
 ## Hito 1 · Auditar Stories15M y fijar la referencia
 
@@ -39,6 +39,8 @@ El primer objetivo es generar con **Stories15M Q4_0** y medir el coste de escala
 3. Resolver las rutas de acceso restantes solo cuando hagan falta. Empezar con lectura por tensor y buffers acotados. Si las medidas lo justifican, estudiar mapeo de archivo, vectorización o varios hilos como cambios separados.
 
 **Cierre.** El motor genera con los pesos Q4_0 compactos, el pico de memoria baja de forma medida y la comparación numérica sigue pasando. Registrar el coste en tokens/s, aunque el primer kernel resulte más lento. Si el presupuesto de LFM3 sigue sin cumplirse, resolver la causa antes de integrar el modelo completo.
+
+**Resultado verificado.** [Comparación con el mismo EXE y GGUF](MEDICIONES.md#hito-4--q4_0-compacto-frente-a-single): 164.096 logits exactos y la misma generación; en Stories15M el pico de carga baja de 111,04 a 61,25 MiB y la generación de 3,82 a 2,57 tok/s. Se evita copiar los pesos al activar la sesión y se mantiene `Single` como ruta predeterminada. El presupuesto provisional de LFM3 se mantiene; el Q6_K y la elección del GGUF quedan para la auditoría.
 
 ## Hito 5 · Auditar LFM3-1.7B de texto
 

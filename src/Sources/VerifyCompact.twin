@@ -1,0 +1,101 @@
+Module VerifyCompact
+
+    Public Sub VerifyQ4Rows()
+        Const cols As Long = 2 * Q4BlockValues
+        Const blocks As Long = 4
+        Const prefix As Long = Q4BlockBytes
+        Dim plain As LlamaModel, compact As LlamaModel
+        plain.Config.Width = cols
+        compact.Config.Width = cols
+        compact.Embedding = Not prefix
+        compact.Classifier = compact.Embedding
+        ReDim plain.Data(0 To blocks * Q4BlockValues - 1)
+        ReDim compact.PackedQ4(0 To prefix + blocks * Q4BlockBytes - 1)
+        Dim fileNumber As Long = FreeFile(), fileOpen As Boolean
+        On Error GoTo ReadFailed
+        Dim path As String = App.Path & "\reference\q4_0-blocks.bin"
+        If Len(Dir$(path)) = 0 Then path = App.Path & "\..\reference\q4_0-blocks.bin"
+        Open path For Binary Access Read Lock Write As #fileNumber
+        fileOpen = True
+        If LOF(fileNumber) <> blocks * (Q4BlockBytes + 4 * Q4BlockValues) Then Err.Raise 5, , "Tamaño de referencia incorrecto"
+        Dim packed() As Byte, expected() As Single
+        ReDim packed(0 To Q4BlockBytes - 1), expected(0 To Q4BlockValues - 1)
+        Dim block As Long, i As Long
+        For block = 0 To blocks - 1
+            Get #fileNumber, , packed
+            Get #fileNumber, , expected
+            For i = 0 To Q4BlockBytes - 1
+                compact.PackedQ4(prefix + block * Q4BlockBytes + i) = packed(i)
+            Next
+            For i = 0 To Q4BlockValues - 1
+                plain.Data(block * Q4BlockValues + i) = expected(i)
+            Next
+        Next
+        Close #fileNumber
+        fileOpen = False
+
+        Dim inputVector() As Single, actualRow() As Single, expectedRow() As Single
+        Dim actualDot() As Single, expectedDot() As Single
+        ReDim inputVector(0 To cols - 1), actualRow(0 To cols - 1), expectedRow(0 To cols - 1)
+        ReDim actualDot(0 To 1), expectedDot(0 To 1)
+        For i = 0 To cols - 1
+            inputVector(i) = (i - 31) / 32!
+        Next
+        MatVec compact, compact.Classifier, inputVector, actualDot
+        MatVec plain, plain.Classifier, inputVector, expectedDot
+        Dim row As Long
+        For row = 0 To 1
+            If actualDot(row) <> expectedDot(row) Then Err.Raise 5, , "Producto distinto en fila " & row
+            ReadEmbeddingRow compact, row, actualRow
+            ReadEmbeddingRow plain, row, expectedRow
+            For i = 0 To cols - 1
+                If actualRow(i) <> expectedRow(i) Then Err.Raise 5, , "Embedding distinto en fila " & row & ", columna " & i
+            Next
+        Next
+        PrintLine "OK | Q4_0 compacto | 2 productos y 128 pesos de embedding exactos frente a GGML expandido"
+        Exit Sub
+ReadFailed:
+        Dim description As String = Err.Description
+        If fileOpen Then Close #fileNumber
+        Err.Raise 5, "VerifyQ4Rows", description
+    End Sub
+
+    Public Sub VerifyQ4Parity(ByVal name As String)
+        Dim plain As ModelSession, compact As ModelSession
+        OpenModel name, plain
+        OpenModel name & "-compact", compact
+        Dim fileNumber As Long = FreeFile(), fileOpen As Boolean
+        On Error GoTo ReadFailed
+        Open plain.ReferencePath For Binary Access Read Lock Write As #fileNumber
+        fileOpen = True
+        Dim positions As Long, vocabulary As Long
+        Get #fileNumber, , positions
+        Get #fileNumber, , vocabulary
+        If positions < 1 Or positions > plain.Model.Config.ContextLength Or vocabulary <> plain.Model.Config.VocabularySize Then Err.Raise 5, , "Cabecera de referencia inválida"
+        If LOF(fileNumber) <> 8 + 4 * CDbl(positions) * (1 + CDbl(vocabulary)) Then Err.Raise 5, , "Longitud de referencia inesperada"
+
+        Dim plainState As SequenceState, compactState As SequenceState
+        InitSequence plain.Model.Config, positions, plainState
+        InitSequence compact.Model.Config, positions, compactState
+        Dim plainLogits() As Single, compactLogits() As Single, ignored() As Single
+        ReDim ignored(0 To vocabulary - 1)
+        Dim pos As Long, id As Long, token As Long
+        For pos = 0 To positions - 1
+            Get #fileNumber, , token
+            Get #fileNumber, , ignored
+            Forward plain.Model, plainState, token, plainLogits
+            Forward compact.Model, compactState, token, compactLogits
+            For id = 0 To vocabulary - 1
+                If compactLogits(id) <> plainLogits(id) Then Err.Raise 5, , "Logit distinto en posición " & pos & ", ID " & id
+            Next
+        Next
+        Close #fileNumber
+        PrintLine "OK | " & name & " | " & positions * vocabulary & " logits exactos | Q4_0 compacto frente a Single"
+        Exit Sub
+ReadFailed:
+        Dim description As String = Err.Description
+        If fileOpen Then Close #fileNumber
+        Err.Raise 5, "VerifyQ4Parity", description
+    End Sub
+
+End Module
