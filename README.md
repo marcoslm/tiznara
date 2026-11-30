@@ -4,7 +4,7 @@ Empecé Tiznara para aprender cómo funcionan por dentro los motores de inferenc
 
 Desarrollo Tiznara con amplia ayuda de agentes de código de IA en distintos entornos. Sé usar la IA, pero aún estoy aprendiendo cómo funciona la inferencia y qué papel tienen muchos de sus componentes. Los agentes me ayudan a implementar y comprobar el código, y a entender por qué funciona. Ojalá el proyecto también le sirva a quien quiera aprender lo mismo partiendo de un lenguaje que ya conoce.
 
-Tiznara es un experimento escrito en twinBASIC para Windows x64. La consola genera continuaciones con Stories260K y Stories15M en inglés y con cero-micro-es en español. También inspecciona archivos GGUF. Las variantes GGUF de la tabla contienen los pesos y el vocabulario en un solo archivo.
+Tiznara es un motor de inferencia experimental escrito en twinBASIC para Windows x64. Carga y ejecuta modelos de lenguaje pequeños, bien desde un checkpoint v0 de llama2.c, bien directamente desde un GGUF: en las variantes GGUF lee los pesos y el vocabulario del mismo archivo, sin checkpoint ni tokenizador aparte. La consola genera continuaciones con Stories260K (F32, F16 y Q4_0), Stories15M (Q4_0, Q8_0 y F32) y cero-micro-es base (checkpoint v0), y puede conservar los bloques Q4_0 en RAM con el modo compacto. También inspecciona archivos GGUF v2 y v3 con `--gguf`, incluido LFM3-1.7B, que todavía no ejecuta.
 
 ## Modelos soportados
 
@@ -18,15 +18,13 @@ Tiznara es un experimento escrito en twinBASIC para Windows x64. La consola gene
 | cero-micro-es base (español) | Checkpoint v0 | F32 | `--cero` | 23,098 MB |
 | LFM3-1.7B (texto, en desarrollo) | GGUF | Q4_0 + Q6_K + F32 | — (en desarrollo; `--gguf` solo inspecciona) | 1.049,616 MB |
 
-El tamaño corresponde al archivo del modelo (1 MB = 1.000.000 bytes) y no incluye el vocabulario cuando va por separado: los checkpoint v0 necesitan `tok512.bin` o `tok-cero.bin`. Las variantes GGUF contienen pesos y vocabulario en el mismo archivo.
+El tamaño corresponde al archivo del modelo (1 MB = 1.000.000 bytes) y no incluye el vocabulario cuando va por separado: los checkpoint v0 necesitan `tok512.bin` o `tok-cero.bin`. Las variantes GGUF contienen los pesos y el vocabulario en el mismo archivo; la consola las abre con un solo archivo y sin checkpoint.
 
-La fila de LFM3-1.7B señala el trabajo en curso: está [auditado con una referencia CPU](docs/LFM3.md), pero la consola todavía no lo ejecuta; solo se puede inspeccionar con `--gguf`. Su primera inferencia es el siguiente hito.
-
-Para cambiar de modelo dentro de la consola, usa `/modelo` con el nombre del parámetro sin los guiones iniciales (por ejemplo, `/modelo stories15m`). El checkpoint predeterminado no tiene opción de línea de comandos: se selecciona con `/modelo stories`.
+Para cambiar de modelo dentro de la consola, usa `/modelo` con el nombre del parámetro sin los guiones iniciales: `/modelo stories`, `/modelo stories-gguf`, `/modelo stories-gguf-f16`, `/modelo stories-gguf-q4_0`, `/modelo stories15m` o `/modelo cero`. Añade `-compact` a `stories-gguf-q4_0` y `stories15m` para conservar Q4_0 en RAM. El checkpoint de Stories260K es el modelo predeterminado y no tiene opción de línea de comandos: `/modelo stories` vuelve a él.
 
 ### Rendimiento
 
-Medianas de cinco repeticiones con el mismo ejecutable Windows x64 (twinBASIC 0.15.1050) el 30 de noviembre de 2026 en un Ryzen 7 3800X. «Expandido» ensancha los pesos cuantizados a `Single`; «compacto» conserva los bloques Q4_0 del mismo GGUF y deja el resto en `Single`. El pico es el compromiso privado del proceso: máximo durante la carga / mayor valor observado en inferencia. [Método y capturas](docs/MEDICIONES.md#hito-4--q4_0-compacto-frente-a-single).
+Medianas de cinco repeticiones con el mismo ejecutable Windows x64 (twinBASIC 0.15.1050) el 30 de noviembre de 2026 en un Ryzen 7 3800X. «Expandido» ensancha los pesos cuantizados a `Single`; «compacto» conserva los bloques Q4_0 del mismo GGUF y deja el resto en `Single`. El pico es la memoria privada comprometida del proceso, no el working set: máximo durante la carga / mayor valor observado en inferencia. [Método y capturas](docs/MEDICIONES.md#hito-4--q4_0-compacto-frente-a-single).
 
 | Modelo / ruta | Carga | Prompt | Generación | Pico privado: carga / inferencia |
 | --- | ---: | ---: | ---: | ---: |
@@ -35,8 +33,21 @@ Medianas de cinco repeticiones con el mismo ejecutable Windows x64 (twinBASIC 0.
 | Stories15M · expandido | 996,92 ms | 3,85 tok/s | 3,82 tok/s | 111,04 / 103,51 MiB |
 | Stories15M · compacto | 660,68 ms | 2,58 tok/s | 2,57 tok/s | 61,25 / 53,69 MiB |
 
+La ruta compacta reduce el pico de carga un 22,6 % en Stories260K y un 44,8 % en Stories15M, a cambio de un 47,1 % y un 32,8 % menos de velocidad de generación. `Single` sigue siendo la ruta predeterminada.
+
 ## La consola en funcionamiento
 
 ![Consola de Tiznara mostrando los IDs de entrada, los IDs generados y las continuaciones en inglés con Stories260K GGUF F32 y F16, y en español con cero-micro-es](docs/consola.png)
 
-Para probarlo, descarga o prepara los [modelos](models/README.md) y sigue la [guía de compilación](docs/COMPILAR.md). La [guía de uso](LEEME.txt) explica los comandos de la consola. Los modelos y el ejecutable no se incluyen en el repositorio.
+Para probarlo, descarga o prepara los [modelos](models/README.md) y sigue la [guía de compilación](docs/COMPILAR.md). La [guía de uso](LEEME.txt) explica los comandos de la consola. Los pesos y el ejecutable no se incluyen en el repositorio: los modelos se descargan y el EXE se compila en local.
+
+## Licencia
+
+El código de Tiznara se distribuye bajo la licencia MIT. El texto completo está en [LICENSE](LICENSE).
+
+### Avisos y licencias de terceros
+
+- **llama2.c**, de Andrej Karpathy: licencia MIT, Copyright (c) 2023 Andrej. El ejemplo de Transformer mínimo sigue su `forward()` y las referencias de Stories260K se generaron con él. Texto completo en [docs/AVISOS-DE-TERCEROS.txt](docs/AVISOS-DE-TERCEROS.txt) y en [ejemplos/transformer-minimo/LICENSE.txt](ejemplos/transformer-minimo/LICENSE.txt).
+- **LFM3-1.7B**, de Liquid AI: las referencias de `reference/lfm3/` se generaron a partir de su modelo (GGUF de ss-lab). Texto completo de la licencia en [reference/lfm3/LICENSE-LFM.txt](reference/lfm3/LICENSE-LFM.txt).
+- **cero-micro-es**, de Jhoni Cerón: licencia MIT. Detalles y enlace al modelo en [models/README.md](models/README.md).
+- **Stories260K y Stories15M**: pesos de Andrej Karpathy publicados por ggml-org. No se distribuyen en el repositorio; los detalles están en [models/README.md](models/README.md).
