@@ -8,21 +8,32 @@ Tiznara es un experimento escrito en twinBASIC para Windows x64. La consola gene
 
 ## Modelos soportados
 
-| Modelo | Tipo de archivo | Cuantización de los pesos | Parámetro de arranque | Tamaño en disco | Benchmark (mediana) |
-| --- | --- | --- | --- | ---: | --- |
-| Stories260K (inglés) | Checkpoint v0 + vocabulario separado | F32 (sin cuantizar) | Sin parámetro (predeterminado) | 1,057 MB | — |
-| Stories260K (inglés) | GGUF | F32 (sin cuantizar) | `--stories-gguf` | 1,185 MB | — |
-| Stories260K (inglés) | GGUF | F16 + F32 | `--stories-gguf-f16` | 0,601 MB | — |
-| Stories260K (inglés) | GGUF | Q4_0 + F32 | `--stories-gguf-q4_0`<br>`--stories-gguf-q4_0-compact` | 0,371 MB | Carga: 14,04 → 8,74 ms<br>Prompt: 215,89 → 109,56 tok/s<br>Generación: 201,45 → 106,54 tok/s<br>Pico privado de carga: 3,66 → 2,83 MiB<br>Pico observado en inferencia: 3,64 → 2,80 MiB |
-| Stories15M (inglés) | GGUF | Q4_0 + Q8_0 + F32 | `--stories15m`<br>`--stories15m-compact` | 19,077 MB | Carga: 996,92 → 660,68 ms<br>Prompt: 3,85 → 2,58 tok/s<br>Generación: 3,82 → 2,57 tok/s<br>Pico privado de carga: 111,04 → 61,25 MiB<br>Pico observado en inferencia: 103,51 → 53,69 MiB |
-| cero-micro-es base (español) | Checkpoint v0 + vocabulario separado | F32 (sin cuantizar) | `--cero` | 23,098 MB | — |
-| LFM3-1.7B (texto, en desarrollo) | GGUF | Q4_0 + Q6_K + F32 | — (en desarrollo; `--gguf` solo inspecciona) | 1.049,616 MB | — |
+| Modelo | Tipo | Cuantización | Parámetro de arranque | Tamaño |
+| --- | --- | --- | --- | ---: |
+| Stories260K (inglés) | Checkpoint v0 | F32 | Sin parámetro (predeterminado) | 1,057 MB |
+| Stories260K (inglés) | GGUF | F32 | `--stories-gguf` | 1,185 MB |
+| Stories260K (inglés) | GGUF | F16 + F32 | `--stories-gguf-f16` | 0,601 MB |
+| Stories260K (inglés) | GGUF | Q4_0 + F32 | `--stories-gguf-q4_0`<br>`--stories-gguf-q4_0-compact` | 0,371 MB |
+| Stories15M (inglés) | GGUF | Q4_0 + Q8_0 + F32 | `--stories15m`<br>`--stories15m-compact` | 19,077 MB |
+| cero-micro-es base (español) | Checkpoint v0 | F32 | `--cero` | 23,098 MB |
+| LFM3-1.7B (texto, en desarrollo) | GGUF | Q4_0 + Q6_K + F32 | — (en desarrollo; `--gguf` solo inspecciona) | 1.049,616 MB |
 
-El tamaño corresponde al archivo del modelo (1 MB = 1.000.000 bytes) y no incluye el vocabulario cuando va por separado. Los [resultados del benchmark](docs/MEDICIONES.md#hito-4--q4_0-compacto-frente-a-single) son medianas de cinco repeticiones con el mismo ejecutable Windows x64 (twinBASIC 0.15.1050) el 30 de noviembre de 2026 en un Ryzen 7 3800X. Las flechas indican **Q4_0 expandido a `Single` → Q4_0 compacto**; el resto de pesos sigue en `Single` en ambas rutas y el archivo GGUF es el mismo. «—» indica que no hay mediciones publicadas para esa variante.
+El tamaño corresponde al archivo del modelo (1 MB = 1.000.000 bytes) y no incluye el vocabulario cuando va por separado: los checkpoint v0 necesitan `tok512.bin` o `tok-cero.bin`. Las variantes GGUF contienen pesos y vocabulario en el mismo archivo.
+
+La fila de LFM3-1.7B señala el trabajo en curso: está [auditado con una referencia CPU](docs/LFM3.md), pero la consola todavía no lo ejecuta; solo se puede inspeccionar con `--gguf`. Su primera inferencia es el siguiente hito.
 
 Para cambiar de modelo dentro de la consola, usa `/modelo` con el nombre del parámetro sin los guiones iniciales (por ejemplo, `/modelo stories15m`). El checkpoint predeterminado no tiene opción de línea de comandos: se selecciona con `/modelo stories`.
 
-La fila de LFM3-1.7B señala el trabajo en curso: está [auditado con una referencia CPU](docs/LFM3.md), pero la consola todavía no lo ejecuta; solo se puede inspeccionar con `--gguf`. Su primera inferencia es el siguiente hito.
+### Rendimiento
+
+Medianas de cinco repeticiones con el mismo ejecutable Windows x64 (twinBASIC 0.15.1050) el 30 de noviembre de 2026 en un Ryzen 7 3800X. «Expandido» ensancha los pesos cuantizados a `Single`; «compacto» conserva los bloques Q4_0 del mismo GGUF y deja el resto en `Single`. El pico es el compromiso privado del proceso: máximo durante la carga / mayor valor observado en inferencia. [Método y capturas](docs/MEDICIONES.md#hito-4--q4_0-compacto-frente-a-single).
+
+| Modelo / ruta | Carga | Prompt | Generación | Pico privado: carga / inferencia |
+| --- | ---: | ---: | ---: | ---: |
+| Stories260K · expandido | 14,04 ms | 215,89 tok/s | 201,45 tok/s | 3,66 / 3,64 MiB |
+| Stories260K · compacto | 8,74 ms | 109,56 tok/s | 106,54 tok/s | 2,83 / 2,80 MiB |
+| Stories15M · expandido | 996,92 ms | 3,85 tok/s | 3,82 tok/s | 111,04 / 103,51 MiB |
+| Stories15M · compacto | 660,68 ms | 2,58 tok/s | 2,57 tok/s | 61,25 / 53,69 MiB |
 
 ## La consola en funcionamiento
 
