@@ -71,7 +71,7 @@ El [estimador](../tools/presupuestar_lfm3.py) solicita solo los 8.247.328 bytes 
 | Q4_0 compacto; solo Q6_K ensanchado a `Single` | 1,75 GiB | 1,89 GiB | 2,07 GiB |
 | Todo ensanchado a `Single` | 6,44 GiB | 6,59 GiB | 6,77 GiB |
 
-El pico estimado añade al almacenamiento residente el tensor empaquetado más grande (205,08 MiB) como buffer de lectura, y la reserva de 128 MiB. Una segunda copia del modelo durante la entrega de la sesión llevaría el caso todo F32 a **13,01 GiB**. El objetivo para la primera ejecución de LFM3 es **≤ 2,5 GiB de pico privado del proceso** y comenzar con **≥ 6 GiB** de RAM disponible y margen de compromiso; no implica que ya quepa en el cargador Stories (acotado a 160 MiB de archivo y 128 MiB de pesos residentes). El hito 4 elimina la copia extra al activar la sesión y confirma el ahorro de empaquetar Q4_0 en Stories. El escenario mixto de 2,07 GiB sigue dentro del presupuesto para un arranque sin otro modelo activo; falta decidir y verificar el manejo de Q6_K y medir el pico real de LFM3. No se aumentan aquí los límites del perfil ni se integra LFM3.
+El cálculo añadía un búfer de lectura de 205,08 MiB y una reserva de proceso de 128 MiB. El presupuesto fijado fue **≤ 2,5 GiB** de pico privado y **≥ 6 GiB** de RAM disponible y margen de compromiso al arrancar. El hito 6 usa el escenario mixto sin duplicar el embedding y con un búfer menor; el [pico real](#medir-la-consola-lfm3) queda por debajo de la estimación. Los límites de Stories permanecen separados.
 
 ## Medir la consola LFM3
 

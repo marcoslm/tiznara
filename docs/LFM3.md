@@ -1,4 +1,4 @@
-# Hito 5 · Auditoría de LFM3-1.7B de texto
+# LFM3-1.7B · arquitectura y referencias de los hitos 5–6
 
 ## Artefacto fijado
 
@@ -36,9 +36,7 @@ Totales: **153 Q4_0, 133 F32, un Q6_K**. Como en Stories, `ne[0]` contiene las c
 
 ## Vocabulario y preparación de entradas
 
-`tokenizer.ggml.model = gpt2`, `tokenizer.ggml.pre = lfm2`: **BPE de bytes**, no SentencePiece. Hay 128.000 piezas y 293.320 fusiones. En [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/src/llama-vocab.cpp#L2483-L2491), `lfm2` usa la segmentación Unicode de Llama 3, sin limpiar espacios. Primero intenta la pieza completa cuando está en el vocabulario; de lo contrario aplica las fusiones por rango. No basta sustituir `▁` ni reutilizar sin cambios la segmentación de Cero. Hay que probar contracciones, grupos de hasta tres dígitos, espacios, tabulaciones, saltos, UTF-8 y controles con y sin interpretación de especiales.
-
-BOS `124894` (`<|startoftext|>`), EOS `124900` (`<|im_end|>`) y *padding* `124893` (`<|pad|>`). El modelo **no añade BOS/EOS automáticamente**; llama.cpp trata también `124895` (`<|endoftext|>`) como fin de generación. El prompt numérico de prueba añade BOS explícito a «Once upon a time». Para chat se renderiza el `tokenizer.chat_template` del GGUF con `add_generation_prompt=true`, `enable_thinking=false` y `tools=[]`, y se tokeniza reconociendo especiales. El ejemplo «Say only hello.» termina el prompt con `<think></think>` y produce «Hello.» seguido de 124900. No usar ese envoltorio para los IDs de la prueba numérica.
+`tokenizer.ggml.model = gpt2`, `tokenizer.ggml.pre = lfm2`: **BPE de bytes** con [segmentación Unicode de Llama 3](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/src/llama-vocab.cpp#L2483-L2491), no SentencePiece. El prompt numérico añade BOS `124894` explícitamente; el modelo no inserta BOS ni EOS. El *padding* es `124893` y los IDs de fin son `124900` y `124895`. El [chat de un turno](#consola-de-texto-y-chat) usa la plantilla fijada, no el prompt numérico.
 
 ## Referencia local reproducible
 
@@ -75,15 +73,9 @@ Get-FileHash -Path "$work\lfm3-q4_0-*"
 
 `--exe` solo compara el índice con el inspector: no ejecuta LFM3 en Tiznara. El [verificador](../tools/verificar_lfm3_ref.py) coteja los 640.000 logits y argmax, las formas y finitud de las trazas y los 768 pesos Q6_K contra `gguf-py`. Recalcula el desplazamiento de los seis pasos de historial, la convolución, el orden de las normas/residuos y ambas variantes de RoPE sobre las activaciones observadas.
 
-## Presupuesto y pruebas del siguiente hito
+## Pruebas de Tiznara
 
-[Dos ejecuciones residentes de llama.cpp](mediciones/lfm3-llama-cpu-2026-11-30.json) alcanzaron un pico privado máximo de **1,123 GiB** (1.205.686.272 bytes) en el Ryzen 7 3800X con 32 GiB de RAM. La carga llegó a 1.100,71 MiB; llama.cpp registró 993,13 MiB de pesos, 6 MiB de KV global, 5 MiB de KV SWA, 0,61 MiB de estado recurrente y 0,54 MiB de buffers de cálculo. Los 11 MiB de KV corresponden a su reserva de 256. Son medidas de **llama.cpp, no de Tiznara**.
-
-Para Tiznara se mantiene una sola secuencia, lote 1, CPU, texto y contexto efectivo **128**: 3 MiB de KV global, 2,5 MiB de KV SWA y 0,61 MiB de historial convolucional. El escenario de una sola copia, Q4_0 compacto y Q6_K expandido solo en el embedding estima **2,07 GiB de pico** frente al límite de **2,5 GiB**. Mantener el presupuesto de [6 GiB disponibles de RAM y margen de compromiso](MEDICIONES.md#presupuesto-provisional-para-lfm3), arrancar sin otro modelo activo y leer con buffers acotados. No subir los límites de Stories para admitir otros GGUF; se necesitará un perfil LFM3 separado.
-
-1. **Antes del grafo completo:** decodificar los tres bloques Q6_K del fixture y cotejar los 768 F32 con GGML; probar una fila completa y su uso compartido como clasificador. Reutilizar la prueba Q4_0 sin convertir todo el modelo a F32.
-2. **Tres operadores:** usar capa 0 para inicialización, desplazamiento y reinicio del estado; 2 y 4 para Q/K normalizados, rotación, compuertas y salidas. Probar aparte un historial de atención sintético en 255/256: con consulta 256, clave 0 fuera de ventana y clave 1 dentro; en global, ambas quedan disponibles. Usar `l_out-N` para localizar la primera divergencia y distinguir diferencia de aritmética de fallo de disposición.
-3. **Texto extremo a extremo:** cotejar primero los IDs fijos y logits. Luego verificar los casos de tokenizador y el prompt de chat con y sin interpretación de especiales, los IDs de fin y los primeros tokens greedy. Medir el pico real antes de ampliar el contexto.
+CPU, lote 1, una secuencia y contexto 128; el perfil de Stories no cambia. Para comparar estimaciones y picos observados de Tiznara y llama.cpp, consulta [Mediciones](MEDICIONES.md#presupuesto-provisional-para-lfm3).
 
 ### Primer incremento del hito 6: Q6_K
 
@@ -95,11 +87,9 @@ La prueba de twinBASIC desembala los ocho bloques por fila directamente a un tra
 
 ### Carga residente del GGUF completo
 
-`--test-lfm3-load [archivo.gguf]` lee el GGUF de texto auditado y coteja esas dos filas en el embedding cargado. A diferencia del inspector, verifica la arquitectura, los patrones de capa, nombres, formas, tipos y rangos (incluido solapamiento) antes de reservar pesos. Usa los offsets de los descriptores que leyó del mismo archivo abierto. No eleva los límites de Stories; LFM3 requiere x64 y 6 GiB disponibles tanto de RAM como de margen de compromiso.
+`--test-lfm3-load [archivo.gguf]` verifica el perfil, la distribución de capas, nombres, formas, tipos y rangos antes de reservar los 287 tensores. Q4_0 queda compacto y el embedding Q6_K se expande a `Single` en lotes de 64 filas (búfer de 107.520 bytes), sin duplicarlo para el clasificador.
 
-En GGML los tipos de cada tensor y sus tamaños de bloque definen cómo leerlo. Aquí las 153 matrices Q4_0 se leen directamente a un almacén de bytes compacto; los 133 tensores F32 y el único embedding Q6_K comparten un almacén `Single`. Este último se expande por lotes de 64 filas, con un búfer Q6_K de 107.520 bytes, sin conservar otra copia del embedding. Los dos usos (consulta y clasificación) se representan con un único desplazamiento en el modelo.
-
-En Windows x64 con twinBASIC beta 1050, la carga validó los 287 tensores y reprodujo exactamente 4.096 pesos de GGML. Las reservas suman **1.874.904.320 bytes** y el pico privado observado durante la carga fue **1,752 GiB**, por debajo de 2,5 GiB. Esta cifra no incluye inferencia ni tokenizador. Ejecuta `python tools/verificar_lfm3_carga.py [EXE]` para verificar la carga, el pico de memoria y los casos incompatibles.
+Las dos filas de control reprodujeron exactamente 4.096 pesos de GGML. Los pesos residentes suman **1.874.904.320 bytes**, con pico de **1,752 GiB** solo al cargar pesos. [El verificador](../tools/verificar_lfm3_carga.py) comprueba carga, pico y rechazo de archivos incompatibles. El [pico con vocabulario e inferencia](MEDICIONES.md#medir-la-consola-lfm3) se mide aparte.
 
 ### Primera capa: convolución causal
 
