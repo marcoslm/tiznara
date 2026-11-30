@@ -1,6 +1,6 @@
 # Plan de escalado de Tiznara
 
-El primer objetivo es generar con **Stories15M Q4_0** y medir el coste de escalar el motor Llama. El objetivo posterior es ejecutar **LFM3-1.7B de texto en Q4_0** en twinBASIC. Los hitos 1–4 están verificados; los hitos 5 y 6 están pendientes. Los resultados y las regresiones existentes están en [DESARROLLO.md](../DESARROLLO.md).
+El primer objetivo es generar con **Stories15M Q4_0** y medir el coste de escalar el motor Llama. El objetivo posterior es ejecutar **LFM3-1.7B de texto en Q4_0** en twinBASIC. Los hitos 1–5 están verificados; el hito 6 está pendiente. Los resultados y las regresiones existentes están en [DESARROLLO.md](../DESARROLLO.md).
 
 ## Hito 1 · Auditar Stories15M y fijar la referencia
 
@@ -44,11 +44,13 @@ El primer objetivo es generar con **Stories15M Q4_0** y medir el coste de escala
 
 ## Hito 5 · Auditar LFM3-1.7B de texto
 
-1. Fijar revisión, nombre exacto y SHA-256 de un **Q4_0 estándar, no QAD**, del checkpoint de Liquid AI. Su publicación solo ofrece Q4_0 en variante QAD en la fecha del hito 3: si sigue así, decidir entre cuantizar desde el F16 oficial con llama.cpp o auditar una conversión comunitaria directa. [Candidato usado solo para presupuestar](MEDICIONES.md#presupuesto-provisional-para-lfm3). Inventariar los tipos reales por tensor, parámetros, disposición, vocabulario y formato de prompt. Ejecutar ese mismo archivo en una versión compatible de llama.cpp y guardar los IDs, logits y salidas intermedias que servirán para depurar. [Publicación de los GGUF](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF)
+1. Fijar revisión, nombre exacto y SHA-256 de un **Q4_0 estándar, no QAD**, del checkpoint de Liquid AI. Su publicación solo ofrece Q4_0 en variante QAD; se decidió auditar la [conversión directa desde F16 de ss-lab](LFM3.md#artefacto-fijado) en lugar de cuantizar localmente. Inventariar los tipos reales por tensor, parámetros, disposición, vocabulario y formato de prompt. Ejecutar ese mismo archivo en una versión compatible de llama.cpp y guardar los IDs, logits y salidas intermedias que servirán para depurar. [Publicación de los GGUF](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF)
 2. Trazar el mapa de las 24 capas a partir del archivo y el grafo de referencia. Identificar convolución causal con estado, atención de ventana, atención global, compuertas por cabeza, RoPE parcial y orden de normalización. Dimensionar por separado el estado de convolución, las cachés de atención y los pesos. [Arquitectura de Liquid AI](https://www.liquid.ai/blog/lfm3)
 3. Decidir con el inventario si se puede reutilizar el almacenamiento compacto del hito 4 y qué tipos u operaciones faltan. Acotar la primera prueba a CPU, texto, una secuencia y un contexto corto.
 
 **Cierre.** Mapa de tensores y operadores, referencia local utilizable y presupuesto de memoria compatible con el equipo. Cualquier tipo de peso o comportamiento del tokenizador que quede por implementar tiene una prueba prevista.
+
+**Resultado verificado.** [Auditoría completa](LFM3.md): GGUF Q4_0 directo (no QAD) de `ss-lab`, revisión `c63dfb2` y SHA-256 del archivo completo; 287 tensores cotejados con `GGUFReader` y con el inspector, 153 Q4_0, 133 F32 y el embedding Q6_K compartido con la salida. Tres clases de capa, RoPE NEOX global/SWA, convolución causal de siete taps, compuertas por cabeza y doble norma posterior identificadas en el grafo. Referencia CPU de llama.cpp con 640.000 logits, 260 registros de activaciones internas y 768 pesos Q6_K; dos ejecuciones idénticas. Pico privado medido en llama.cpp: 1,123 GiB. El presupuesto de Tiznara (≤ 2,5 GiB, contexto 128) sigue siendo una estimación de diseño. La primera prueba se acota a CPU, texto, una secuencia y 128 tokens.
 
 ## Hito 6 · Primera inferencia LFM3
 

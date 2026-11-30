@@ -6,7 +6,7 @@ Consulta la [documentación de twinBASIC](https://docs.twinbasic.com/) para busc
 
 ## Modelos de prueba
 
-Los pesos y vocabularios no se guardan en Git. Consulta la [guía de modelos](../models/README.md) para descargar Stories260K y convertir cero-micro-es al formato local.
+Los pesos y vocabularios no se guardan en Git. Consulta la [guía de modelos](../models/README.md) para descargar Stories260K y convertir cero-micro-es al formato local. La auditoría y las referencias de LFM3, que todavía solo ejecuta llama.cpp, están en [LFM3](LFM3.md).
 
 ## Integridad
 

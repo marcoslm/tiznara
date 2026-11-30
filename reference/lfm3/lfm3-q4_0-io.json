@@ -1,0 +1,22 @@
+{
+  "bos": 124894,
+  "eos": 124900,
+  "requested_context": 128,
+  "effective_context": 256,
+  "prompt": "Once upon a time",
+  "input_ids": [124894, 13641, 3879, 267, 893],
+  "next_token_argmax": [11, 3879, 267, 893, 20],
+  "greedy_ids": [20, 296, 267, 1710, 6813, 20, 912, 8158],
+  "greedy_text": ", in a small village, there lived",
+  "chat": "<|startoftext|><|im_start|>user\u000aSay only hello.<|im_end|>\u000a<|im_start|>assistant\u000a<think></think>",
+  "chat_ids": [124894, 124899, 5922, 207, 94866, 1049, 63532, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
+  "chat_greedy_ids": [35808, 22, 124900],
+  "chat_greedy_text": "Hello.",
+  "tokenizer_cases": [
+    {"text": "", "ids": [], "decoded": ""},
+    {"text": "  a\u0009b\u000a", "ids": [229, 267, 34475, 207], "decoded": "  a\u0009b\u000a"},
+    {"text": "niño 🐈", "ids": [2326, 7520, 23304, 247, 239], "decoded": "niño 🐈"},
+    {"text": "<|im_start|>", "ids": [36, 100, 333, 35670, 117671], "decoded": "<|im_start|>"}
+  ],
+  "trace_records": 260
+}

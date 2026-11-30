@@ -32,6 +32,12 @@ SHA-256 esperado, igual al [OID LFS publicado](https://huggingface.co/api/models
 
 Inicia con `--stories15m` o cambia con `/modelo stories15m`. La consola necesita solo este GGUF; el contexto es de 128 tokens. `--test-stories15m` compara los logits con [las dos referencias CPU de llama.cpp](../docs/RECURSOS.md#referencia-stories15m-q4_0). Con `--stories15m-compact` (o `/modelo stories15m-compact`), solo Q4_0 se conserva empaquetado en RAM: el clasificador Q8_0 y los vectores F32 se cargan como `Single`.
 
+## LFM3-1.7B Q4_0 (texto, referencia)
+
+Guarda [LFM3-1.7B-Q4_0.gguf](https://huggingface.co/ss-lab/LFM3-1.7B-GGUF/resolve/c63dfb216c89aa0d51b22ba282eae0f72d4b6fa7/LFM3-1.7B-Q4_0.gguf) con ese nombre en esta carpeta. Es la conversión directa desde F16 de ss-lab, revisión `c63dfb216c89aa0d51b22ba282eae0f72d4b6fa7`, no el Q4_0 QAD oficial. Tamaño: 1.049.615.648 bytes. Comprueba con `Get-FileHash .\models\LFM3-1.7B-Q4_0.gguf`: SHA-256 `a1b6f16392ee422327ba852945195320f3ef449e9f1ef9c057a20dc6936559de`.
+
+Tiznara lo **inspecciona** con `--gguf`, pero por ahora solo llama.cpp lo ejecuta. Consulta la [auditoría y los pasos para regenerar las referencias](../docs/LFM3.md). El modelo completo es una descarga local y está sujeto a la [licencia LFM](../reference/lfm3/LICENSE-LFM.txt).
+
 ## cero-micro-es base (español)
 
 Guarda [model.safetensors](https://huggingface.co/Jhonic/cero-micro-es/resolve/dd4e7664d1e852f5d8c7b592af7437372c95c12d/base/model.safetensors) y [tokenizador.json](https://huggingface.co/Jhonic/cero-micro-es/resolve/dd4e7664d1e852f5d8c7b592af7437372c95c12d/base/tokenizador.json) en `originales-cero/`, junto a esta carpeta, y ejecuta con Python desde la raíz del repositorio:

@@ -55,7 +55,7 @@ La [carga nueva](../src/Sources/ModelSelection.twin) escribe directamente en una
 
 ## Presupuesto provisional para LFM3
 
-La [publicación oficial de Liquid AI](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/blob/cd0c74c575b5c416f3011b5b4c298077f26ca8c2/README.md#qad-q4_0-gguf) ofrece como Q4_0 el checkpoint **QAD**, no un Q4_0 sin destilación. Para estimar RAM usamos como candidato concreto la [conversión Q4_0 directa de ss-lab](https://huggingface.co/ss-lab/LFM3-1.7B-GGUF/blob/c63dfb216c89aa0d51b22ba282eae0f72d4b6fa7/LFM3-1.7B-Q4_0.gguf), no QAD. No se cargó ni se verificó el hash del GGUF completo. La elección del artefacto definitivo y su prueba en llama.cpp quedan para el hito 5.
+La [publicación oficial de Liquid AI](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/blob/cd0c74c575b5c416f3011b5b4c298077f26ca8c2/README.md#qad-q4_0-gguf) ofrece como Q4_0 el checkpoint **QAD**, no un Q4_0 sin destilación. Para estimar RAM se usó como candidato concreto la [conversión Q4_0 directa de ss-lab](https://huggingface.co/ss-lab/LFM3-1.7B-GGUF/blob/c63dfb216c89aa0d51b22ba282eae0f72d4b6fa7/LFM3-1.7B-Q4_0.gguf), no QAD. El [hito 5](LFM3.md) fijó después ese artefacto, verificó su SHA-256 completo y lo ejecutó en llama.cpp CPU; el pico privado medido fue **1,123 GiB**. Las estimaciones de esta sección son las del diseño de Tiznara, no esa medición.
 
 ```powershell
 python tools/presupuestar_lfm3.py --contexto 128

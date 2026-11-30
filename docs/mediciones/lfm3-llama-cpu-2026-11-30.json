@@ -1,0 +1,85 @@
+{
+  "platform": "Windows 10 Pro x64 (19045), Ryzen 7 3800X",
+  "model": "LFM3-1.7B-Q4_0.gguf",
+  "model_sha256": "a1b6f16392ee422327ba852945195320f3ef449e9f1ef9c057a20dc6936559de",
+  "llama_commit": "171527522610996f5f0acf12334e185156ca8f44",
+  "ms_vc": "19.44.35222.0",
+  "load_mode": "none",
+  "threads": 1,
+  "batch_size": 1,
+  "requested_context": 128,
+  "effective_context": 256,
+  "buffers_mib": {
+    "weights": 993.13,
+    "kv_global": 6.0,
+    "kv_sliding": 5.0,
+    "state": 0.61,
+    "compute": 0.54
+  },
+  "measurements": [
+    {
+      "before": {
+        "private_bytes": 1994752,
+        "peak_private_bytes": 1994752,
+        "working_set_bytes": 5648384,
+        "peak_working_set_bytes": 5652480
+      },
+      "loaded": {
+        "private_bytes": 1140600832,
+        "peak_private_bytes": 1154109440,
+        "working_set_bytes": 1139982336,
+        "peak_working_set_bytes": 1153474560
+      },
+      "context": {
+        "private_bytes": 1205620736,
+        "peak_private_bytes": 1205620736,
+        "working_set_bytes": 1155764224,
+        "peak_working_set_bytes": 1155768320
+      },
+      "decoded": {
+        "private_bytes": 1205620736,
+        "peak_private_bytes": 1205620736,
+        "working_set_bytes": 1157087232,
+        "peak_working_set_bytes": 1157091328
+      },
+      "chat": {
+        "private_bytes": 1205620736,
+        "peak_private_bytes": 1205620736,
+        "working_set_bytes": 1157087232,
+        "peak_working_set_bytes": 1157091328
+      }
+    },
+    {
+      "before": {
+        "private_bytes": 2002944,
+        "peak_private_bytes": 2002944,
+        "working_set_bytes": 5656576,
+        "peak_working_set_bytes": 5660672
+      },
+      "loaded": {
+        "private_bytes": 1140666368,
+        "peak_private_bytes": 1154179072,
+        "working_set_bytes": 1140031488,
+        "peak_working_set_bytes": 1153523712
+      },
+      "context": {
+        "private_bytes": 1205686272,
+        "peak_private_bytes": 1205686272,
+        "working_set_bytes": 1155813376,
+        "peak_working_set_bytes": 1155817472
+      },
+      "decoded": {
+        "private_bytes": 1205686272,
+        "peak_private_bytes": 1205686272,
+        "working_set_bytes": 1157124096,
+        "peak_working_set_bytes": 1157128192
+      },
+      "chat": {
+        "private_bytes": 1205686272,
+        "peak_private_bytes": 1205686272,
+        "working_set_bytes": 1157124096,
+        "peak_working_set_bytes": 1157128192
+      }
+    }
+  ]
+}

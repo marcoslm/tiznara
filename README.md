@@ -21,6 +21,8 @@ El tamaño corresponde al archivo del modelo (1 MB = 1.000.000 bytes) y no inclu
 
 Para cambiar de modelo dentro de la consola, usa `/modelo` con el nombre del parámetro sin los guiones iniciales (por ejemplo, `/modelo stories15m`). Para volver al checkpoint predeterminado, usa `/modelo stories`.
 
+LFM3-1.7B de texto está [auditado con una referencia CPU](docs/LFM3.md), pero la consola todavía no lo ejecuta: solo se puede inspeccionar con `--gguf`. Su primera inferencia es el siguiente hito.
+
 ## La consola en funcionamiento
 
 ![Consola de Tiznara mostrando los IDs de entrada, los IDs generados y las continuaciones en inglés con Stories260K GGUF F32 y F16, y en español con cero-micro-es](docs/consola.png)
