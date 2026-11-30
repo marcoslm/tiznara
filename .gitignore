@@ -11,6 +11,9 @@
 !/models/README.md
 /originales-cero/
 
+# Copia local del repositorio de documentación de twinBASIC
+/docs-twinbasic/
+
 # Carpetas temporales, registros y cachés
 /Tiznara-*/
 [Tt]emp/
