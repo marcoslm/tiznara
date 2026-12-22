@@ -37,7 +37,10 @@ Module Lfm3AttentionOps
                 keys(cachePos + i) = work.KeyRope(i)
                 values(cachePos + i) = work.Value(i)
             Next
+            Dim phaseStart As LongLong
+            If ProfileLfm3 Then phaseStart = ReadClock()
             AttendLfm3 work.QueryRope, keys, values, cacheOffset, position, sliding, work.Scores, work.Attended
+            If ProfileLfm3 Then RecordPhase PhaseAttention, phaseStart
             MatVecQ4 model.PackedQ4, Not .AttentionGate, block.OperatorInput, work.HeadGate
             Dim head As Long, channel As Long
             For head = 0 To Lfm3Heads - 1
@@ -69,6 +72,8 @@ Module Lfm3AttentionOps
 
     ' NEOX: el compañero de i está media cabeza más adelante, no en i+1.
     Public Sub ApplyLfm3Rope(ByRef input() As Single, ByRef output() As Single, ByVal position As Long, ByVal sliding As Boolean, ByRef weights() As Single, ByVal factorsOffset As Long)
+        ' RoPE NEOX empareja las dos mitades de cada cabeza: (0,64), (1,65)...
+        ' Rotar vecinos como en Stories mantendría la forma pero cambiaría los logits.
         Const half As Long = Lfm3HeadWidth \ 2
         Dim base As Double = Lfm3GlobalBase
         If sliding Then base = Lfm3WindowBase
@@ -88,6 +93,8 @@ Module Lfm3AttentionOps
     Public Sub AttendLfm3(ByRef query() As Single, ByRef keys() As Single, ByRef values() As Single, ByVal cacheOffset As Long, ByVal position As Long, ByVal sliding As Boolean, ByRef scores() As Single, ByRef result() As Single)
         Const queriesPerKey As Long = Lfm3Heads \ Lfm3KvHeads
         Dim first As Long
+        ' Ambos extremos se incluyen. Una ventana de W posiciones empieza en
+        ' position - W + 1; con contexto 128 y ventana 256 aún no se descarta nada.
         If sliding And position >= Lfm3Window Then first = position - Lfm3Window + 1
         Dim inverseScale As Single = 1! / Sqr(Lfm3HeadWidth)
         Dim head As Long, t As Long, channel As Long

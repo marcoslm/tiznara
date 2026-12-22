@@ -61,6 +61,8 @@ SwitchFailed:
         If remaining < budget Then budget = remaining
 
         Dim state As SequenceState
+        ' Los pesos pertenecen al modelo; la posición y la caché, a esta entrada.
+        ' Reutilizar el estado aquí mezclaría dos conversaciones.
         InitSequence model.Config, promptCount + budget, state
         Dim position As Long
         Dim logits() As Single
@@ -73,6 +75,8 @@ SwitchFailed:
         ReDim generated(0 To budget - 1)
         Dim generatedCount As Long
         Do While generatedCount < budget
+            ' La última pasada del prompt ya predijo el primer ID. Para generar
+            ' N piezas sin parada anticipada hacen falta solo N - 1 pasadas más.
             Dim nextId As Long = BestToken(logits)
             If nextId = vocab.EndId Or (Not vocab.IsStoriesSpm And nextId = vocab.StartId) Then Exit Do
             If vocab.IsCero And nextId >= vocab.StartId Then Exit Do

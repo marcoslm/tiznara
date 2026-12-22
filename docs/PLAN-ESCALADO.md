@@ -4,6 +4,20 @@ Los hitos 1–6 están cerrados: Stories15M desde GGUF, pesos compactos y primer
 
 **Objetivo:** hacer utilizable LFM3-1.7B en CPU sin perder la capacidad de verificar el motor. Windows x64, un EXE y un GGUF, sin instalar dependencias de ejecución ni necesitar GPU, CUDA o Vulkan. Python y las herramientas de referencia son solo de desarrollo. Mantener inicialmente texto, una secuencia, contexto 128 y el [GGUF Q4_0 fijado](../models/README.md#lfm3-17b-q4_0-texto-referencia). La [línea base](MEDICIONES.md#medir-la-consola-lfm3) es 0,01681 tok/s y 1,821 GiB de pico privado; el límite para ese perfil sigue en 2,5 GiB.
 
+## Hito 6.5 · Consolidación didáctica
+
+**Cerrado:** [guía de lectura](APRENDER.md) y [ejemplo resuelto](BOLSILLO.md).
+
+**Objetivo:** que una persona que conoce BASIC pero no Transformers pueda seguir una inferencia desde el texto hasta el siguiente token, calcular un ejemplo a mano y localizar cada paso en el motor. Este hito precede a las mediciones del hito 7. No requiere cargar modelos, compilar ni ejecutar benchmarks.
+
+1. **Crear una puerta de entrada.** Enlazar desde el [estado del proyecto](../DESARROLLO.md#estado-y-siguiente-hito) un índice de aprendizaje en español. Empezar con un diagrama de una inferencia y un mapa de módulos y funciones. Distinguir lo que ocurre al cargar, una vez por entrada y una vez por token.
+2. **Recorrer primero el camino sencillo.** Usar Stories como hilo conductor: números en memoria, vectores y matrices, tokenización, embedding, RMSNorm, atención, RoPE, caché KV, conexiones residuales, FFN, logits y selección del siguiente ID. Después explicar GGUF, F16, Q4_0, Q8_0 y Q6_K, y qué cambia en LFM3 al alternar convolución causal y atención global o de ventana. Dejar la optimización para el final.
+3. **Resolver una inferencia diminuta.** Mostrar dimensiones, valores intermedios y redondeos. Empezar con un producto matriz-vector de 3 × 3 y seguir con un ejemplo de dos tokens que permita ver qué se guarda y reutiliza. Separar los datos inventados de las referencias reales e incluir ejercicios con solución.
+4. **Conectar teoría y código.** En cada etapa explicar para qué sirve, qué entra y qué sale. Enlazar la operación de llama.cpp o GGML en la revisión de referencia, su equivalente en twinBASIC y la prueba que lo comprueba. Señalar diferencias de representación, índices, precisión y orden de acumulación, sin suponer una traducción línea por línea.
+5. **Comentar las decisiones en las fuentes.** Explicar dimensiones, desplazamientos, reutilización de memoria y motivos de los bucles menos evidentes. Evitar narrar la sintaxis. Conservar la ruta escalar legible y no cambiar el cálculo ni mezclar esta revisión con optimizaciones.
+
+**Criterio de cierre:** desde el índice se puede seguir un token sin conocer los nombres de los módulos, reproducir a mano el ID ganador del ejemplo y encontrar la función y la prueba de cada etapa. Revisar enlaces, cuentas y correspondencia con las fuentes; comprobar que los cambios en el motor son solo comentarios. Las mediciones no son requisito de este hito.
+
 ## Fase I · Medir y mejorar un hilo
 
 ### Hito 7 · Medir dónde se va el tiempo

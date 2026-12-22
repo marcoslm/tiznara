@@ -21,6 +21,13 @@ Module MainModule
             RunLfm3Console Trim$(Mid$(rawArgs, Len(benchLfm3) + 1)), True
             Exit Sub
         End If
+        Const profileArg As String = "--profile-lfm3"
+        If args = profileArg Or Left$(args, Len(profileArg) + 1) = profileArg & " " Then
+            On Error GoTo LaunchFailed
+            ProfileLfm3 = True
+            RunLfm3Console Trim$(Mid$(rawArgs, Len(profileArg) + 1)), True
+            Exit Sub
+        End If
         Const testLfm3Tokenizer As String = "--test-lfm3-tokenizer"
         If args = testLfm3Tokenizer Or Left$(args, Len(testLfm3Tokenizer) + 1) = testLfm3Tokenizer & " " Then
             On Error GoTo LaunchFailed

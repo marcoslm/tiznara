@@ -67,6 +67,8 @@ Module Lfm3Inference
         ReadLfm3Embedding model, token, state.Residual
         Dim layer As Long, channel As Long
         For layer = 0 To Lfm3LayerCount - 1
+            ' El número de capa no es el índice de la caché. Cada tipo de operador
+            ' numera sus propias ranuras: la capa 2 usa la primera ranura de atención.
             Dim slot As Long = state.Slot(layer)
             If model.Layers(layer).Kind = Lfm3Convolution Then
                 Lfm3ConvLayer model, layer, state.ConvHistory, slot * Lfm3ConvHistoryValues, state.Residual, state.Block, state.Conv
@@ -79,11 +81,16 @@ Module Lfm3Inference
                 Next
             End If
         Next
+        ' Aún con predict=False se actualizaron las 24 capas. Solo omitimos
+        ' el clasificador si el siguiente ID ya lo proporciona el usuario.
         If predict Then
             RmsNormalize state.Residual, model.Data, model.FinalNorm, Lfm3RmsEpsilon, state.Normalized
             ReDim logits(0 To Lfm3VocabSize - 1)
             ' No hay output.weight: proyección con la reserva del embedding.
+            Dim phaseStart As LongLong
+            If ProfileLfm3 Then phaseStart = ReadClock()
             MatVecSingle model.Data, model.Embedding, state.Normalized, logits
+            If ProfileLfm3 Then RecordPhase PhaseClassifier, phaseStart
         Else
             Erase logits ' Los pasos intermedios del prompt solo actualizan el estado.
         End If
@@ -113,7 +120,10 @@ Module Lfm3Inference
         With model.Layers(layer)
             RmsNormalize x, model.Data, .OperatorNorm, Lfm3RmsEpsilon, block.OperatorInput
             MatVecQ4 model.PackedQ4, Not .ConvInput, block.OperatorInput, conv.Projected
+            Dim phaseStart As LongLong
+            If ProfileLfm3 Then phaseStart = ReadClock()
             Lfm3ShortConv conv.Projected, model.Data, .ConvFilter, history, historyOffset, conv.Filtered, conv.Gated
+            If ProfileLfm3 Then RecordPhase PhaseConv, phaseStart
             MatVecQ4 model.PackedQ4, Not .ConvOutput, conv.Gated, block.OperatorProjected
         End With
         FinishLfm3Block model, layer, x, block
@@ -127,6 +137,8 @@ Module Lfm3Inference
         For channel = 0 To Lfm3Width - 1
             Dim start As Long = historyOffset + channel * past
             Dim firstWeight As Long = filterOffset + channel * Lfm3ConvTaps
+            ' La proyección concatena tres tramos [B | C | X]. El historial guarda
+            ' B por X, no el resultado del filtro ni el valor modulado por C.
             Dim current As Single = projected(channel) * projected(2 * Lfm3Width + channel)
             Dim total As Single = 0!
             For tap = 0 To past - 1

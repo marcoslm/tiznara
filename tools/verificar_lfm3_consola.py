@@ -71,11 +71,24 @@ def counters(output, label):
             for key, value in (pair.split('=') for pair in match[1].split())}
 
 
-def benchmark(exe, reference, repeats):
+def parse_profile(output, done):
+    rows = re.findall(r'(?m)^PROFILE_LFM3 op=(\w+) calls=(\d+) ticks=(\d+)$', output)
+    steps = done['prompt_tokens'] + done['decode_steps']
+    # Tres productos FFN por capa, dos por convolución y cinco por atención.
+    expected = {'q4': steps * (24 * 3 + 13 * 2 + 11 * 5), 'classifier': 1 + done['decode_steps'],
+                'attention': steps * 11, 'conv': steps * 13, 'rest': steps}
+    require(len(rows) == len(expected) and {op: int(n) for op, n, _ in rows} == expected,
+            f'Recuento de operaciones incorrecto: {rows}')
+    total = done['prompt_ticks'] + done['decode_ticks']
+    require(sum(int(t) for _, _, t in rows) == total > 0, 'El perfil no cuadra con el tiempo total')
+    return {op: {'calls': int(n), 'ticks': int(t), 'percent': 100 * int(t) / total} for op, n, t in rows}
+
+
+def benchmark(exe, reference, repeats, profile=False):
     prompt = '/ids ' + ' '.join(map(str, reference['input_ids']))
     samples = []
     for i in range(repeats):
-        output = run(exe, '--bench-lfm3', ['/tokens 3', prompt])
+        output = run(exe, '--profile-lfm3' if profile else '--bench-lfm3', ['/tokens 3', prompt])
         load = counters(output, 'BENCH_LFM3_LOAD')
         done = counters(output, 'BENCH_LFM3_DONE')
         require(results(output)[0][:3] == (reference['input_ids'], reference['greedy_ids'][:3], None), output)
@@ -88,10 +101,19 @@ def benchmark(exe, reference, repeats):
                   'decode_tokens_per_second': 2 * hz / done['decode_ticks'],
                   'load_peak_bytes': load['load_peak'], 'inference_peak_bytes': done['inference_peak'],
                   'load': load, 'inference': done}
+        if 'first_pick_ticks' in done:
+            pick = done['first_pick_ticks']
+            require(0 <= pick < done['decode_ticks'], 'Tiempo de selección incorrecto')
+            sample['first_token_seconds'] = (done['tokenize_ticks'] + done['setup_ticks'] + done['prompt_ticks'] + pick) / hz
+            sample['decode_tokens_per_second'] = 2 * hz / (done['decode_ticks'] - pick)
+        if profile:
+            sample['profile'] = parse_profile(output, done)
         samples.append(sample)
         print(f'OK | medición {i + 1}/{repeats} | {sample["load_seconds"]:.2f} s carga | '
               f'{sample["decode_tokens_per_second"]:.4f} tok/s | {done["inference_peak"] / (1 << 30):.3f} GiB', flush=True)
     fields = ('load_seconds', 'prompt_tokens_per_second', 'decode_tokens_per_second', 'load_peak_bytes', 'inference_peak_bytes')
+    if 'first_token_seconds' in samples[0]:
+        fields += ('first_token_seconds',)
     return {'samples': samples, 'median': {key: statistics.median(m[key] for m in samples) for key in fields},
             'max_private_bytes': max(m['inference_peak_bytes'] for m in samples)}
 
@@ -103,7 +125,10 @@ def main():
     parser.add_argument('--medicion', type=Path, help='En vez de la prueba de consola, escribe las mediciones JSON')
     parser.add_argument('--repeticiones', type=int, default=3)
     parser.add_argument('--twinbasic', help='Versión usada para compilar el EXE medido')
+    parser.add_argument('--perfil', action='store_true', help='Medir operaciones con --profile-lfm3')
     args = parser.parse_args()
+    if args.perfil and not args.medicion:
+        parser.error('--perfil requiere --medicion')
     require(args.repeticiones > 0, 'Número de repeticiones inválido')
     reference = json.loads(GOLDEN.read_text(encoding='utf-8'))
     with tempfile.TemporaryDirectory(prefix='Tiznara-LFM3-') as folder:
@@ -120,7 +145,11 @@ def main():
                     'processor': platform.processor(), 'twinbasic': args.twinbasic,
                     'exe_sha256': hashlib.sha256(exe.read_bytes()).hexdigest(), 'model_sha256': model_sha256,
                     'prompt_ids': reference['input_ids'], 'context': 128, 'generated': 3}
-            data.update(benchmark(exe, reference, args.repeticiones))
+            data.update(benchmark(exe, reference, args.repeticiones, args.perfil))
+            if args.perfil:
+                data['median_percent'] = {
+                    op: statistics.median(s['profile'][op]['percent'] for s in data['samples'])
+                    for op in data['samples'][0]['profile']}
             with args.medicion.open('x', encoding='utf-8', newline='\n') as output:
                 json.dump(data, output, ensure_ascii=False, indent=2)
                 output.write('\n')

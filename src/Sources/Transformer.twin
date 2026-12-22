@@ -47,6 +47,8 @@ Module Transformer
 
         For layer = 0 To config.LayerCount - 1
             ' El cargador asigna la ubicación de cada tensor por capa.
+            ' Keys y Values son vectores planos: [capa][posición][canal KV].
+            ' Cada capa reserva Capacity posiciones, aunque solo hayamos escrito unas pocas.
             Dim cacheLayer As Long = layer * state.Capacity * keyWidth
             Dim cachePosition As Long = cacheLayer + state.Position * keyWidth
 
@@ -55,6 +57,8 @@ Module Transformer
                 MatVec model, .Query, normalized, query
                 MatVec model, .Key, normalized, key
                 MatVec model, .Value, normalized, value
+                ' Q pregunta ahora; las consultas futuras compararán sus Q con esta K.
+                ' Guardamos K ya girada en su posición original y V sin girar.
                 ApplyRoPE query, config.HeadWidth, state.Position
                 ApplyRoPE key, config.HeadWidth, state.Position
                 For channel = 0 To keyWidth - 1
@@ -66,6 +70,8 @@ Module Transformer
                 AddResidual x, projected
 
                 RmsNormalize x, model.Data, .FeedForwardNorm, config.NormEpsilon, normalized
+                ' Las dos ramas leen el mismo x normalizado. Gate regula cuánto pasa
+                ' de Up por canal; Down vuelve al ancho de x para poder sumarlos.
                 MatVec model, .Gate, normalized, gate
                 MatVec model, .Up, normalized, up
                 For channel = 0 To hidden - 1
@@ -99,6 +105,8 @@ Module Transformer
     End Sub
 
     Public Sub MatVec(ByRef model As LlamaModel, ByVal location As Long, ByRef inputVector() As Single, ByRef result() As Single)
+        ' La etiqueta distingue elementos Single de bytes Q4. Not es complemento
+        ' de bits: el primer byte (0) se codifica como -1, sin ambigüedad con Data(0).
         If location >= 0 Then
             MatVecSingle model.Data, location, inputVector, result
         Else
@@ -107,6 +115,8 @@ Module Transformer
     End Sub
 
     Public Sub MatVecQ4(ByRef packed() As Byte, ByVal start As Long, ByRef inputVector() As Single, ByRef result() As Single)
+        Dim phaseStart As LongLong
+        If ProfileLfm3 Then phaseStart = ReadClock()
         Dim columns As Long = UBound(inputVector) + 1
         Dim row As Long, col As Long, i As Long
         Dim block(0 To Q4BlockValues - 1) As Single
@@ -123,6 +133,7 @@ Module Transformer
             Next
             result(row) = total
         Next
+        If ProfileLfm3 Then RecordPhase PhaseQ4, phaseStart
     End Sub
 
     Public Sub MatVecSingle(ByRef weights() As Single, ByVal offset As Long, ByRef inputVector() As Single, ByRef result() As Single)
@@ -131,6 +142,8 @@ Module Transformer
         Dim column As Long
         For row = 0 To UBound(result)
             Dim total As Single = 0!
+            ' Una fila contigua (ne[0] en GGML) produce un solo canal de salida.
+            ' Aquí first cuenta elementos, no bytes: no multiplicar por LenB(Single).
             Dim first As Long = offset + row * columns
             For column = 0 To columns - 1
                 total = total + weights(first + column) * inputVector(column)
@@ -145,6 +158,8 @@ Module Transformer
         For channel = 0 To UBound(vector)
             total = total + vector(channel) * vector(channel)
         Next
+        ' RMS usa la media de cuadrados, sin restar la media del vector.
+        ' El epsilon también permite normalizar una entrada de ceros.
         Dim inverse As Single = 1! / Sqr(total / (UBound(vector) + 1) + epsilon)
         For channel = 0 To UBound(vector)
             result(channel) = weights(offset + channel) * (inverse * vector(channel))
@@ -154,6 +169,8 @@ Module Transformer
     Private Sub ApplyRoPE(ByRef vector() As Single, ByVal headWidth As Long, ByVal position As Long)
         Dim channel As Long
         For channel = 0 To UBound(vector) Step 2
+            ' Cada cabeza reinicia las frecuencias. El primer par gira position
+            ' radianes; los pares siguientes giran cada vez más despacio.
             Dim frequency As Single = 1! / (10000! ^ ((channel Mod headWidth) / CSng(headWidth)))
             Dim angle As Single = position * frequency
             Dim cosine As Single = Cos(angle)
@@ -170,6 +187,8 @@ Module Transformer
         Dim queriesPerKey As Long = config.HeadCount \ config.KeyHeadCount
         Dim scale As Single = Sqr(headWidth)
         Dim scores() As Single
+        ' Máscara causal por construcción: solo se puntúan claves ya escritas,
+        ' incluida la actual. Con un único token, Softmax siempre devuelve 1.
         ReDim scores(0 To state.Position)
         Dim head As Long
         Dim timeStep As Long
@@ -202,6 +221,8 @@ Module Transformer
 
     Private Sub Softmax(ByRef scores() As Single)
         Dim index As Long
+        ' Restar el mismo máximo no altera las proporciones. La exponencial
+        ' más grande será 1, incluso si las puntuaciones originales eran enormes.
         Dim largest As Single = scores(0)
         For index = 1 To UBound(scores)
             If scores(index) > largest Then largest = scores(index)

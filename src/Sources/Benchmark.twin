@@ -110,4 +110,31 @@ Module Benchmark
                   " end_pos=" & state.Position & " decoded_ids=" & Join(labels, ",")
     End Sub
 
+    ' Solo para la consola LFM3 de una secuencia y un hilo.
+    Public ProfileLfm3 As Boolean
+    Public Const PhaseQ4 As Long = 0, PhaseClassifier As Long = 1
+    Public Const PhaseAttention As Long = 2, PhaseConv As Long = 3
+    Private phaseTicks(0 To 3) As LongLong
+    Private phaseCalls(0 To 3) As Long
+
+    Public Sub ResetLfm3Profile()
+        Erase phaseTicks
+        Erase phaseCalls
+    End Sub
+
+    Public Sub RecordPhase(ByVal phase As Long, ByVal since As LongLong)
+        phaseTicks(phase) = phaseTicks(phase) + (ReadClock() - since)
+        phaseCalls(phase) = phaseCalls(phase) + 1
+    End Sub
+
+    Public Sub PrintLfm3Profile(ByVal total As LongLong, ByVal steps As Long)
+        Dim names() As String = Split("q4 classifier attention conv", " ")
+        Dim phase As Long
+        For phase = 0 To 3
+            PrintLine "PROFILE_LFM3 op=" & names(phase) & " calls=" & phaseCalls(phase) & " ticks=" & phaseTicks(phase)
+            total = total - phaseTicks(phase)
+        Next
+        PrintLine "PROFILE_LFM3 op=rest calls=" & steps & " ticks=" & total
+    End Sub
+
 End Module

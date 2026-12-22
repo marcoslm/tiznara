@@ -86,6 +86,7 @@ InputFailed:
         Dim state As Lfm3Sequence, logits() As Single, generated() As Long
         Dim start As LongLong, setupTicks As LongLong, promptTicks As LongLong, decodeTicks As LongLong
         If measure Then start = ReadClock()
+        If ProfileLfm3 Then ResetLfm3Profile
         InitLfm3Sequence model, Lfm3Context, state
         ReDim generated(0 To budget - 1)
         If measure Then
@@ -100,9 +101,11 @@ InputFailed:
             promptTicks = ReadClock() - start
             start = ReadClock()
         End If
+        Dim firstPickTicks As LongLong
         Dim generatedCount As Long, stopId As Long = -1
         Do While generatedCount < budget
             Dim nextId As Long = BestToken(logits)
+            If measure And generatedCount = 0 Then firstPickTicks = ReadClock() - start
             If nextId = Lfm3Eos Or nextId = Lfm3EndOfText Then
                 stopId = nextId
                 Exit Do
@@ -124,7 +127,8 @@ InputFailed:
             PrintLine "BENCH_LFM3_DONE mode=" & mode & " prompt_tokens=" & count & " generated=" & generatedCount & _
                       " decode_steps=" & (state.Position - count) & " tokenize_ticks=" & tokenizeTicks & _
                       " setup_ticks=" & setupTicks & " prompt_ticks=" & promptTicks & " decode_ticks=" & decodeTicks & _
-                      " inference_peak=" & PeakPrivateBytes()
+                      " inference_peak=" & PeakPrivateBytes() & " first_pick_ticks=" & firstPickTicks
+            If ProfileLfm3 Then PrintLfm3Profile promptTicks + decodeTicks, state.Position
         End If
     End Sub
 

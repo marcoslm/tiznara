@@ -4,7 +4,9 @@
 
 **Hito 6 cerrado** en Windows x64 con twinBASIC 0.15.1050. LFM3-1.7B funciona en CPU con una secuencia, contexto 128 y un único GGUF: texto plano, IDs explícitos y chat de un turno. Pasaron las regresiones de Stories260K v0/GGUF F32/F16/Q4_0, Stories15M, Q4_0 compacto y Cero.
 
-**Siguiente: [hito 7, perfilar la inferencia CPU](docs/PLAN-ESCALADO.md#hito-7--medir-dónde-se-va-el-tiempo).** Antes de optimizar, medir el coste por operación y comparar con llama.cpp a un hilo usando el mismo GGUF. Después, mejorar el kernel a un hilo y repartir el trabajo por filas. No cambiar de modelo ni ampliar contexto durante esta comparación.
+**Hito 6.5 cerrado · [Aprender Tiznara siguiendo una coma](docs/APRENDER.md).** Empieza con la frase de Stories15M y sigue los enlaces al código. El [Transformer de bolsillo](docs/BOLSILLO.md) permite calcular dos pasos a mano sin descargar pesos. Se cotejaron los IDs con la referencia, se recalcularon los logits del ejemplo y se verificó que este hito solo añadió comentarios al motor.
+
+**En pausa: [hito 7, perfilar la inferencia CPU](docs/PLAN-ESCALADO.md#hito-7--medir-dónde-se-va-el-tiempo).** El [perfil opcional](docs/MEDICIONES.md#perfil-por-operación-lfm3) compiló en x64 en una carpeta temporal; el analizador pasó pruebas sintéticas. No se sustituyó el EXE local. La carga se detuvo por RAM insuficiente mientras otro modelo estaba activo. Cuando Marcos confirme que el equipo está libre, verificar el EXE nuevo, cotejar IDs y sobrecarga con y sin perfil, y comparar con llama.cpp CPU a uno y ocho hilos. No elegir kernel ni cambiar modelo o contexto antes de medir.
 
 ## Resultados ya verificados
 

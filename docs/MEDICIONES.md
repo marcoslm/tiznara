@@ -82,3 +82,16 @@ python tools/verificar_lfm3_consola.py --twinbasic 0.15.1050 --medicion lfm3-med
 El controlador prepara una carpeta con el EXE y un único GGUF y arranca tres procesos consecutivos. Usa el contexto 128, los cinco IDs fijos de referencia y tres IDs de salida greedy (dos pasos de realimentación). Separa carga, preparación, procesamiento del prompt y generación usando `QueryPerformanceCounter`; la latencia del primer token pertenece al prompt. El pico privado es acumulado al final de carga y al final de inferencia, leído del contador del proceso que mantiene Windows. No se suma a la RAM el mapeo de otros procesos ni se toma el *working set*. Esta primera medida no es directamente comparable en velocidad con Stories, que usa otro prompt y 24 pasos de generación.
 
 [Resultados de los tres arranques](mediciones/lfm3-tiznara-cpu-2026-11-30.json): Windows 10 x64, twinBASIC 0.15.1050 y AMD Ryzen 7 3800X. Las medianas fueron **20,31 s** de carga, **0,01794 tok/s** de prompt y **0,01681 tok/s** de generación (59,5 s por paso). El pico privado mediano de carga fue **1,814 GiB**; el mayor pico desde el inicio hasta terminar la inferencia fue **1,821 GiB** (1.954.783.232 bytes), con el vocabulario ya residente, por debajo de **2,5 GiB**. Los tres arranques reprodujeron los primeros tres IDs greedy de llama.cpp. Esta es una implementación escalar de referencia: se alcanzó el objetivo de memoria, no una velocidad adecuada para chat interactivo.
+
+## Perfil por operación LFM3
+
+Con el equipo libre de otras inferencias y al menos 6 GiB disponibles tanto de RAM como de margen de compromiso, usar el mismo EXE nuevo en ambas series. Sustituir `RUTA_EXE` por el binario compilado y verificado.
+
+```powershell
+python tools/verificar_lfm3_consola.py RUTA_EXE --medicion base.json
+python tools/verificar_lfm3_consola.py RUTA_EXE --medicion perfil.json --perfil
+```
+
+`--perfil` selecciona `--profile-lfm3` en vez de `--bench-lfm3`. En los siete pasos se esperan 1.071 productos Q4_0 (tres FFN por capa, dos proyecciones por convolución y cinco por atención), tres clasificadores, 77 llamadas a `AttendLfm3` y 91 a `Lfm3ShortConv`. Como en el grafo de llama.cpp, las proyecciones son productos de matriz por vector: en twinBASIC se mide cada `MatVecQ4` completo, no sus bloques. El clasificador usa `MatVecSingle` con el embedding compartido. El resto por diferencia incluye normalización, RoPE, gestión de caché, selección y sobrecarga; sus llamadas cuentan pasos. Los contadores se reinician por entrada.
+
+Los porcentajes se calculan sobre `prompt_ticks + decode_ticks`. Para estimar la sobrecarga, comparar las medianas de esa suma dividida por `clock_hz` en ambas series. `first_token_seconds` suma tokenización (análisis de IDs aquí), preparación, prompt y primera selección, sin carga ni E/S. En el EXE nuevo se descuenta esa selección de la velocidad de generación; las mediciones históricas la incluían.
