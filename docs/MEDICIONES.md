@@ -95,3 +95,21 @@ python tools/verificar_lfm3_consola.py RUTA_EXE --medicion perfil.json --perfil
 `--perfil` selecciona `--profile-lfm3` en vez de `--bench-lfm3`. En los siete pasos se esperan 1.071 productos Q4_0 (tres FFN por capa, dos proyecciones por convolución y cinco por atención), tres clasificadores, 77 llamadas a `AttendLfm3` y 91 a `Lfm3ShortConv`. Como en el grafo de llama.cpp, las proyecciones son productos de matriz por vector: en twinBASIC se mide cada `MatVecQ4` completo, no sus bloques. El clasificador usa `MatVecSingle` con el embedding compartido. El resto por diferencia incluye normalización, RoPE, gestión de caché, selección y sobrecarga; sus llamadas cuentan pasos. Los contadores se reinician por entrada.
 
 Los porcentajes se calculan sobre `prompt_ticks + decode_ticks`. Para estimar la sobrecarga, comparar las medianas de esa suma dividida por `clock_hz` en ambas series. `first_token_seconds` suma tokenización (análisis de IDs aquí), preparación, prompt y primera selección, sin carga ni E/S. En el EXE nuevo se descuenta esa selección de la velocidad de generación; las mediciones históricas la incluían.
+
+### Una pasada instrumentada de LFM3 · 2026-12-22
+
+Con el EXE temporal x64, `--profile-lfm3`, CPU a un hilo y contexto 128, `/tokens 3` seguido de `/ids 124894 13641 3879 267 893` produjo `20 296 267` («, in a»), como en la [referencia](../reference/lfm3/lfm3-q4_0-io.json). Carga: 20,20 s. Primer ID sin carga: 276,61 s. Dos pasos posteriores: 58,73 s/paso. Pico privado: 1,821 GiB.
+
+Los productos Q4_0 consumieron **96,65 %** de los 394,07 s de inferencia y el clasificador, **3,27 %**. Las proyecciones de atención y convolución están incluidas en Q4_0, no en los tiempos de sus núcleos. Las llamadas y la suma de ticks cuadran. Es una observación aislada, no una mediana ni una medida de sobrecarga o mejora.
+
+```text
+EXE SHA-256 fd29f7c701fc87ce741ad3345e24bf27f50299d93bb8858c50c08fca07ca8cbc
+GGUF SHA-256 a1b6f16392ee422327ba852945195320f3ef449e9f1ef9c057a20dc6936559de
+BENCH_LFM3_LOAD clock_hz=10000000 load_ticks=201955596 baseline_peak=2560000 load_peak=1947889664 ctx=128
+BENCH_LFM3_DONE mode=ids prompt_tokens=5 generated=3 decode_steps=2 tokenize_ticks=198 setup_ticks=7899 prompt_ticks=2766068655 decode_ticks=1174600323 inference_peak=1954754560 first_pick_ticks=17563
+PROFILE_LFM3 op=q4 calls=1071 ticks=3808804126
+PROFILE_LFM3 op=classifier calls=3 ticks=128772218
+PROFILE_LFM3 op=attention calls=77 ticks=246596
+PROFILE_LFM3 op=conv calls=91 ticks=434962
+PROFILE_LFM3 op=rest calls=7 ticks=2411076
+```

@@ -6,7 +6,7 @@
 
 - **Motor (hitos 1–6):** Windows x64, twinBASIC 0.15.1050. [Stories y Cero](docs/RECURSOS.md) y [LFM3-1.7B](docs/LFM3.md) en CPU. LFM3: una secuencia, contexto 128 y chat de un turno. Las [mediciones históricas](docs/MEDICIONES.md) corresponden a sus versiones, no al perfil posterior.
 - **Guía (6.5):** ejemplos recalculados y enlaces locales revisados. Los comentarios didácticos no cambian el cálculo.
-- **Perfil experimental (7):** compiló en una carpeta temporal; el analizador se probó con datos sintéticos. La carga se detuvo por falta de RAM. No se verificaron la inferencia instrumentada ni la sobrecarga; no se sustituyó el EXE local. [Plan archivado](docs/PLAN-ESCALADO.md).
+- **Perfil experimental (7):** [una pasada real](docs/MEDICIONES.md#perfil-por-operación-lfm3) reprodujo los tres IDs esperados. No se midió la sobrecarga ni se sustituyó el EXE local. [Plan archivado](docs/PLAN-ESCALADO.md).
 
 ## Límites observados en la revisión estática
 
