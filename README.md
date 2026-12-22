@@ -1,8 +1,10 @@
 # Tiznara
 
+**Proyecto congelado para estudio.** [Sigue una coma desde el texto hasta los logits](docs/APRENDER.md) o [calcula un Transformer de bolsillo a mano](docs/BOLSILLO.md). No necesitas instalar nada ni descargar modelos. [Estado y límites conocidos](DESARROLLO.md).
+
 Empecé Tiznara para aprender cómo funcionan por dentro los motores de inferencia basados en Transformers. Como domino Visual Basic 6 y su sucesor moderno, twinBASIC, me resulta más fácil centrarme en lo que hace el motor que en aprender otro lenguaje.
 
-Desarrollo Tiznara con amplia ayuda de agentes de código de IA en distintos entornos. Sé usar la IA, pero aún estoy aprendiendo cómo funciona la inferencia y qué papel tienen muchos de sus componentes. Los agentes me ayudan a implementar y comprobar el código, y a entender por qué funciona. Ojalá el proyecto también le sirva a quien quiera aprender lo mismo partiendo de un lenguaje que ya conoce.
+He desarrollado Tiznara con amplia ayuda de agentes de código de IA en distintos entornos. Sé usar la IA, pero aún estoy aprendiendo cómo funciona la inferencia y qué papel tienen muchos de sus componentes. Los agentes me ayudan a implementar y comprobar el código, y a entender por qué funciona. Ojalá el proyecto también le sirva a quien quiera aprender lo mismo partiendo de un lenguaje que ya conoce.
 
 Tiznara es un motor de inferencia experimental escrito en twinBASIC para Windows x64. Carga y ejecuta modelos de lenguaje pequeños, bien desde un checkpoint v0 de llama2.c, bien directamente desde un GGUF: en las variantes GGUF lee los pesos y el vocabulario del mismo archivo, sin checkpoint ni tokenizador aparte. La consola genera continuaciones con Stories260K (F32, F16 y Q4_0), Stories15M (Q4_0, Q8_0 y F32) y cero-micro-es base (checkpoint v0), y puede conservar los bloques Q4_0 en RAM con el modo compacto. LFM3-1.7B tiene una consola de texto y chat de un turno en CPU, con contexto 128. `--gguf` inspecciona archivos GGUF v2 y v3 sin ejecutar el modelo.
 

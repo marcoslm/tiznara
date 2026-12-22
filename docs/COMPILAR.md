@@ -84,3 +84,9 @@ Copy-Item -LiteralPath (Join-Path $stage 'Build\Tiznara_win64.exe') -Destination
 ```
 
 [Importador de twinBASIC](https://docs.twinbasic.com/Features/Packages/Import-Export-Tool) · [Opciones de compilación](https://docs.twinbasic.com/Documentation/Development/Tools-Compiler)
+
+## Notas para DSH en Windows
+
+- Importa y verifica en `workspace-write`. El IDE necesita WebView2 y puede fallar en ese modo con `platform_channel.cc` (0x5). Solo compila fuera del sandbox si está autorizado; en caso contrario, deja pendiente la compilación manual. Entre terminales recupera la ruta absoluta de `$stage` y vuelve a definir `$twinBasic`.
+- Si aparece `AuthorizationManager`, revisa el script y la política del equipo antes de verificar. Comprueba el código de salida 0. No tomes un EXE anterior como prueba de las fuentes nuevas.
+- Para investigar capacidades del compilador, anota la versión probada, la revisión de la documentación local (`git -C docs-twinbasic rev-parse --short HEAD`) y una prueba mínima.
